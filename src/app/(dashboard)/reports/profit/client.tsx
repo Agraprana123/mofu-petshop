@@ -170,6 +170,7 @@ export function ProfitReportClient({
   const [from, setFrom] = useState(defaultFrom);
   const [to, setTo] = useState(defaultTo);
   const [search, setSearch] = useState("");
+  const [hoveredHour, setHoveredHour] = useState<number | null>(null);
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
 
@@ -308,6 +309,32 @@ export function ProfitReportClient({
 
   const hourlyYMax =
     maxHourlyTx <= 4 ? 4 : Math.ceil(niceCeil(maxHourlyTx) / 4) * 4;
+
+  const daySegments = useMemo(() => {
+    const segments = [
+      { id: "dini", label: "Dini Hari", range: "00:00 – 05:59", from: 0, to: 5 },
+      { id: "pagi", label: "Pagi", range: "06:00 – 11:59", from: 6, to: 11 },
+      { id: "siang", label: "Siang", range: "12:00 – 14:59", from: 12, to: 14 },
+      { id: "sore", label: "Sore", range: "15:00 – 17:59", from: 15, to: 17 },
+      { id: "malam", label: "Malam", range: "18:00 – 23:59", from: 18, to: 23 },
+    ].map((seg) => {
+      const slice = hourly.filter((h) => h.hour >= seg.from && h.hour <= seg.to);
+      const txCount = slice.reduce((sum, h) => sum + h.txCount, 0);
+      const revenue = slice.reduce((sum, h) => sum + h.revenue, 0);
+      return { ...seg, txCount, revenue };
+    });
+
+    // Sembunyikan Dini Hari bila kosong agar tampil ringkas 4 kartu (Pagi/Siang/Sore/Malam).
+    return segments[0].txCount > 0 ? segments : segments.slice(1);
+  }, [hourly]);
+
+  const busiestSegmentId = useMemo(() => {
+    const maxSegTx = Math.max(...daySegments.map((s) => s.txCount), 0);
+    if (maxSegTx <= 0) return null;
+    return (
+      daySegments.find((s) => s.txCount === maxSegTx)?.id ?? null
+    );
+  }, [daySegments]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -802,10 +829,10 @@ export function ProfitReportClient({
           <div>
             <h2 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900">
               <Clock3 className="size-4 text-[#87482D]" />
-              Grafik Jam Ramai Pembelian
+              Pola Jam Ramai Pembelian
             </h2>
             <p className="mt-0.5 text-[11px] text-zinc-400">
-              Distribusi jumlah transaksi pembelian per jam (00:00 – 23:59)
+              Kurva intensitas kedatangan pembeli sepanjang hari (00:00 – 23:59)
             </p>
           </div>
 
@@ -829,135 +856,303 @@ export function ProfitReportClient({
             <p className="text-sm">Belum ada transaksi pada periode ini</p>
           </div>
         ) : (
-          <div className="overflow-x-auto p-3 sm:px-5 sm:py-4">
+          <div>
             {(() => {
-              const hHeight = 210;
-              const hWidth = 860;
-              const hPad = { top: 20, right: 16, bottom: 32, left: 38 };
+              const hHeight = 230;
+              const hWidth = 880;
+              const hPad = { top: 28, right: 20, bottom: 34, left: 38 };
               const hInnerH = hHeight - hPad.top - hPad.bottom;
               const hSlot = (hWidth - hPad.left - hPad.right) / 24;
-              const hBarW = Math.max(12, hSlot * 0.56);
               const hTicks = [0, 0.25, 0.5, 0.75, 1];
               const yHour = (val: number) =>
                 hPad.top + hInnerH - (val / hourlyYMax) * hInnerH;
+              const baseY = yHour(0);
+
+              const pts = hourly.map((slot) => ({
+                ...slot,
+                x: hPad.left + slot.hour * hSlot + hSlot / 2,
+                y: yHour(slot.txCount),
+              }));
+
+              // Kurva bezier halus tanpa overshoot di bawah garis dasar.
+              const linePath = pts.reduce((path, pt, idx) => {
+                if (idx === 0) return `M ${pt.x} ${pt.y}`;
+                const prev = pts[idx - 1];
+                const midX = (prev.x + pt.x) / 2;
+                return `${path} C ${midX} ${prev.y}, ${midX} ${pt.y}, ${pt.x} ${pt.y}`;
+              }, "");
+
+              const areaPath = `${linePath} L ${pts[pts.length - 1].x} ${baseY} L ${pts[0].x} ${baseY} Z`;
+
+              const activeHourIndex =
+                hoveredHour !== null ? hoveredHour : peakHour?.hour ?? null;
+              const activePt =
+                activeHourIndex !== null ? pts[activeHourIndex] : null;
+              const tooltipLeftPct = activePt
+                ? Math.min(82, Math.max(18, (activePt.x / hWidth) * 100))
+                : 50;
 
               return (
-                <svg
-                  viewBox={`0 0 ${hWidth} ${hHeight}`}
-                  role="img"
-                  aria-label="Grafik jam ramai pembelian"
-                  className="h-auto w-full min-w-[640px]"
-                >
-                  <defs>
-                    <linearGradient id="peakHourBar" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#87482D" />
-                      <stop offset="100%" stopColor="#6d3a24" />
-                    </linearGradient>
-                  </defs>
+                <div className="relative overflow-x-auto px-3 pb-3 pt-4 sm:px-5">
+                  {/* Live detail pill */}
+                  {activePt && (
+                    <div className="mb-2 flex justify-end px-1 sm:hidden">
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/90 bg-zinc-50 px-3 py-1.5 text-[11px] shadow-xs">
+                        <span className="font-bold text-[#87482D]">
+                          {formatHourRange(activePt.hour)}
+                        </span>
+                        <span className="text-zinc-300">·</span>
+                        <span className="font-semibold text-zinc-700">
+                          {activePt.txCount} transaksi
+                        </span>
+                        <span className="text-zinc-300">·</span>
+                        <span className="text-zinc-500">
+                          {formatRupiah(activePt.revenue)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
-                  {hTicks.map((ratio) => {
-                    const tickVal = Math.round(hourlyYMax * ratio);
-                    const y = yHour(tickVal);
-                    return (
-                      <g key={ratio}>
+                  <div className="relative min-w-[640px]">
+                    {activePt && (
+                      <div
+                        className="pointer-events-none absolute top-0 z-10 hidden -translate-x-1/2 items-center gap-2 rounded-xl border border-[#87482D]/20 bg-white/95 px-3 py-1.5 text-[11px] shadow-sm backdrop-blur-xs transition-all duration-150 sm:inline-flex"
+                        style={{ left: `${tooltipLeftPct}%` }}
+                      >
+                        <span className="font-bold text-[#87482D]">
+                          {formatHourRange(activePt.hour)}
+                        </span>
+                        <span className="text-zinc-300">·</span>
+                        <span className="font-semibold tabular-nums text-zinc-800">
+                          {activePt.txCount} faktur
+                        </span>
+                        <span className="text-zinc-300">·</span>
+                        <span className="tabular-nums text-zinc-500">
+                          Omset {formatRupiah(activePt.revenue)}
+                        </span>
+                      </div>
+                    )}
+
+                    <svg
+                      viewBox={`0 0 ${hWidth} ${hHeight}`}
+                      role="img"
+                      aria-label="Grafik pola jam ramai pembelian"
+                      onMouseLeave={() => setHoveredHour(null)}
+                      className="h-auto w-full"
+                    >
+                      <defs>
+                        <linearGradient
+                          id="hourlyAreaFill"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="0%"
+                            stopColor="#87482D"
+                            stopOpacity={0.28}
+                          />
+                          <stop
+                            offset="75%"
+                            stopColor="#87482D"
+                            stopOpacity={0.08}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor="#87482D"
+                            stopOpacity={0.01}
+                          />
+                        </linearGradient>
+                      </defs>
+
+                      {hTicks.map((ratio) => {
+                        const tickVal = Math.round(hourlyYMax * ratio);
+                        const y = yHour(tickVal);
+                        return (
+                          <g key={ratio}>
+                            <line
+                              x1={hPad.left}
+                              x2={hWidth - hPad.right}
+                              y1={y}
+                              y2={y}
+                              stroke={ratio === 0 ? "#e4e4e7" : "#f1f1f2"}
+                              strokeDasharray={ratio === 0 ? undefined : "3 4"}
+                            />
+                            <text
+                              x={hPad.left - 8}
+                              y={y + 3}
+                              textAnchor="end"
+                              className="fill-zinc-400"
+                              fontSize="10"
+                            >
+                              {tickVal}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Area gradient fill */}
+                      <path d={areaPath} fill="url(#hourlyAreaFill)" />
+
+                      {/* Crosshair pada jam aktif/hover */}
+                      {activePt && (
                         <line
-                          x1={hPad.left}
-                          x2={hWidth - hPad.right}
-                          y1={y}
-                          y2={y}
-                          stroke={ratio === 0 ? "#e4e4e7" : "#f1f1f2"}
-                          strokeDasharray={ratio === 0 ? undefined : "3 4"}
+                          x1={activePt.x}
+                          x2={activePt.x}
+                          y1={hPad.top + 8}
+                          y2={baseY}
+                          stroke="#87482D"
+                          strokeOpacity={0.28}
+                          strokeWidth={1.5}
+                          strokeDasharray="4 4"
                         />
-                        <text
-                          x={hPad.left - 8}
-                          y={y + 3}
-                          textAnchor="end"
-                          className="fill-zinc-400"
-                          fontSize="10"
-                        >
-                          {tickVal}
-                        </text>
-                      </g>
-                    );
-                  })}
+                      )}
 
-                  {hourly.map((slot) => {
-                    const centerX = hPad.left + slot.hour * hSlot + hSlot / 2;
-                    const barX = centerX - hBarW / 2;
-                    const barY = yHour(slot.txCount);
-                    const baseY = yHour(0);
-                    const barH = Math.max(baseY - barY, 0);
-                    const isPeak =
-                      peakHour !== null && slot.txCount === peakHour.txCount;
+                      {/* Garis kurva utama */}
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke="#87482D"
+                        strokeWidth={2.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
 
-                    return (
-                      <g key={slot.hour}>
-                        <rect
-                          x={hPad.left + slot.hour * hSlot}
-                          y={hPad.top}
-                          width={hSlot}
-                          height={hInnerH}
-                          fill="transparent"
-                        >
-                          <title>
-                            {`Jam ${formatHourRange(slot.hour)}\nTransaksi: ${
-                              slot.txCount
-                            } faktur\nOmset: ${formatRupiah(
-                              slot.revenue
-                            )}\nLaba: ${formatRupiah(slot.profit)}`}
-                          </title>
-                        </rect>
+                      {/* Titik data & label sumbu X */}
+                      {pts.map((pt) => {
+                        const isActive = activeHourIndex === pt.hour;
+                        const isPeak =
+                          peakHour !== null && pt.hour === peakHour.hour;
+                        const showDot = pt.txCount > 0 || isActive;
 
-                        <rect
-                          x={barX}
-                          y={slot.txCount > 0 ? barY : baseY - 2}
-                          width={hBarW}
-                          height={slot.txCount > 0 ? barH : 2}
-                          rx={4}
-                          fill={
-                            isPeak
-                              ? "url(#peakHourBar)"
-                              : slot.txCount > 0
-                                ? "#d9a992"
-                                : "#f4f4f5"
-                          }
-                        />
+                        return (
+                          <g key={pt.hour}>
+                            {showDot && (
+                              <>
+                                {(isActive || isPeak) && (
+                                  <circle
+                                    cx={pt.x}
+                                    cy={pt.y}
+                                    r={isActive ? 9 : 7}
+                                    fill="#87482D"
+                                    fillOpacity={isActive ? 0.16 : 0.1}
+                                  />
+                                )}
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={isActive ? 4.5 : isPeak ? 4 : 2.8}
+                                  fill={isActive ? "#87482D" : "#fff"}
+                                  stroke="#87482D"
+                                  strokeWidth={isActive ? 2.5 : 2}
+                                />
+                              </>
+                            )}
 
-                        {slot.txCount > 0 && (
-                          <text
-                            x={centerX}
-                            y={barY - 5}
-                            textAnchor="middle"
-                            className={
-                              isPeak
-                                ? "fill-[#87482D] font-bold"
-                                : "fill-zinc-500 font-semibold"
-                            }
-                            fontSize="9"
-                          >
-                            {slot.txCount}
-                          </text>
-                        )}
+                            <text
+                              x={pt.x}
+                              y={hHeight - 10}
+                              textAnchor="middle"
+                              className={
+                                isActive || isPeak
+                                  ? "fill-[#87482D] font-bold"
+                                  : "fill-zinc-400"
+                              }
+                              fontSize="10"
+                            >
+                              {pt.label}
+                            </text>
 
-                        <text
-                          x={centerX}
-                          y={hHeight - 10}
-                          textAnchor="middle"
-                          className={
-                            isPeak
-                              ? "fill-[#87482D] font-bold"
-                              : "fill-zinc-500"
-                          }
-                          fontSize="10"
-                        >
-                          {slot.label}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
+                            {/* Area interaktif hover per jam */}
+                            <rect
+                              x={hPad.left + pt.hour * hSlot}
+                              y={hPad.top}
+                              width={hSlot}
+                              height={hInnerH + hPad.bottom - 6}
+                              fill="transparent"
+                              className="cursor-pointer"
+                              onMouseEnter={() => setHoveredHour(pt.hour)}
+                              onClick={() => setHoveredHour(pt.hour)}
+                            />
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+                </div>
               );
             })()}
+
+            {/* Ringkasan segmen waktu */}
+            <div
+              className={cn(
+                "grid grid-cols-2 gap-3 border-t border-zinc-100 bg-zinc-50/40 px-5 py-3.5",
+                daySegments.length === 5 ? "lg:grid-cols-5" : "sm:grid-cols-4"
+              )}
+            >
+              {daySegments.map((seg) => {
+                const isBusiest = seg.id === busiestSegmentId;
+                const share =
+                  totalUniqueInvoices > 0
+                    ? Math.round((seg.txCount / totalUniqueInvoices) * 100)
+                    : 0;
+
+                return (
+                  <div
+                    key={seg.id}
+                    className={cn(
+                      "rounded-xl border px-3.5 py-2.5 transition-colors",
+                      isBusiest
+                        ? "border-[#87482D]/25 bg-white shadow-2xs"
+                        : "border-zinc-200/70 bg-white/80"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-zinc-800">
+                        {seg.label}
+                      </span>
+                      {isBusiest ? (
+                        <span className="rounded-full bg-[#87482D]/10 px-2 py-0.5 text-[10px] font-semibold text-[#87482D]">
+                          Teramai
+                        </span>
+                      ) : (
+                        <span className="text-[10px] tabular-nums text-zinc-400">
+                          {share}%
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-zinc-400">
+                      {seg.range}
+                    </p>
+                    <div className="mt-2 flex items-baseline justify-between gap-2">
+                      <span
+                        className={cn(
+                          "text-sm font-bold tabular-nums",
+                          isBusiest ? "text-[#87482D]" : "text-zinc-900"
+                        )}
+                      >
+                        {seg.txCount} transaksi
+                      </span>
+                      {isBusiest && (
+                        <span className="text-[10px] font-semibold tabular-nums text-[#87482D]">
+                          {share}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-zinc-100">
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-all",
+                          isBusiest ? "bg-[#87482D]" : "bg-[#d9a992]"
+                        )}
+                        style={{ width: `${Math.max(seg.txCount > 0 ? 6 : 0, share)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
