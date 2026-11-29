@@ -6,7 +6,9 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   DollarSign,
+  Flame,
   Percent,
   RotateCcw,
   Search,
@@ -62,6 +64,20 @@ function formatDate(iso: string) {
     month: "short",
     year: "numeric",
   });
+}
+
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function formatHourRange(hour: number) {
+  const start = String(hour).padStart(2, "0");
+  const end = String((hour + 1) % 24).padStart(2, "0");
+  return `${start}:00 – ${end}:00`;
 }
 
 function formatShortDate(key: string) {
@@ -244,6 +260,54 @@ export function ProfitReportClient({
     ...topProducts.map((product) => Math.max(product.profit, 0)),
     1
   );
+
+  // Grafik jam ramai pembelian (00:00 - 23:59), hitung faktur unik per jam.
+  const hourly = useMemo(() => {
+    const buckets = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      label: String(hour).padStart(2, "0"),
+      invoices: new Set<string>(),
+      revenue: 0,
+      profit: 0,
+    }));
+
+    for (const record of filtered) {
+      const hour = new Date(record.date).getHours();
+      const bucket = buckets[hour];
+      if (!bucket) continue;
+      bucket.invoices.add(record.invoiceNo);
+      bucket.revenue += record.revenue;
+      bucket.profit += record.grossProfit;
+    }
+
+    return buckets.map((bucket) => ({
+      hour: bucket.hour,
+      label: bucket.label,
+      txCount: bucket.invoices.size,
+      revenue: bucket.revenue,
+      profit: bucket.profit,
+    }));
+  }, [filtered]);
+
+  const totalUniqueInvoices = useMemo(
+    () => hourly.reduce((sum, item) => sum + item.txCount, 0),
+    [hourly]
+  );
+
+  const maxHourlyTx = Math.max(...hourly.map((item) => item.txCount), 0);
+
+  const peakHour = useMemo(() => {
+    if (maxHourlyTx <= 0) return null;
+    return hourly.reduce((best, item) =>
+      item.txCount > best.txCount ||
+      (item.txCount === best.txCount && item.revenue > best.revenue)
+        ? item
+        : best
+    );
+  }, [hourly, maxHourlyTx]);
+
+  const hourlyYMax =
+    maxHourlyTx <= 4 ? 4 : Math.ceil(niceCeil(maxHourlyTx) / 4) * 4;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -732,6 +796,172 @@ export function ProfitReportClient({
         </div>
       </div>
 
+      {/* Grafik Jam Ramai Pembelian */}
+      <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
+        <div className="flex flex-col gap-3 border-b border-zinc-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900">
+              <Clock3 className="size-4 text-[#87482D]" />
+              Grafik Jam Ramai Pembelian
+            </h2>
+            <p className="mt-0.5 text-[11px] text-zinc-400">
+              Distribusi jumlah transaksi pembelian per jam (00:00 – 23:59)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {peakHour ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#87482D]/20 bg-[#87482D]/8 px-3 py-1 text-[11px] font-semibold text-[#87482D]">
+                <Flame className="size-3.5" />
+                Jam tersibuk: {formatHourRange(peakHour.hour)} (
+                {peakHour.txCount} transaksi)
+              </span>
+            ) : null}
+            <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-500">
+              {totalUniqueInvoices.toLocaleString("id-ID")} faktur
+            </span>
+          </div>
+        </div>
+
+        {totalUniqueInvoices === 0 ? (
+          <div className="px-5 py-14 text-center text-zinc-400">
+            <Clock3 className="mx-auto mb-2 size-8 opacity-40" />
+            <p className="text-sm">Belum ada transaksi pada periode ini</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto p-3 sm:px-5 sm:py-4">
+            {(() => {
+              const hHeight = 210;
+              const hWidth = 860;
+              const hPad = { top: 20, right: 16, bottom: 32, left: 38 };
+              const hInnerH = hHeight - hPad.top - hPad.bottom;
+              const hSlot = (hWidth - hPad.left - hPad.right) / 24;
+              const hBarW = Math.max(12, hSlot * 0.56);
+              const hTicks = [0, 0.25, 0.5, 0.75, 1];
+              const yHour = (val: number) =>
+                hPad.top + hInnerH - (val / hourlyYMax) * hInnerH;
+
+              return (
+                <svg
+                  viewBox={`0 0 ${hWidth} ${hHeight}`}
+                  role="img"
+                  aria-label="Grafik jam ramai pembelian"
+                  className="h-auto w-full min-w-[640px]"
+                >
+                  <defs>
+                    <linearGradient id="peakHourBar" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#87482D" />
+                      <stop offset="100%" stopColor="#6d3a24" />
+                    </linearGradient>
+                  </defs>
+
+                  {hTicks.map((ratio) => {
+                    const tickVal = Math.round(hourlyYMax * ratio);
+                    const y = yHour(tickVal);
+                    return (
+                      <g key={ratio}>
+                        <line
+                          x1={hPad.left}
+                          x2={hWidth - hPad.right}
+                          y1={y}
+                          y2={y}
+                          stroke={ratio === 0 ? "#e4e4e7" : "#f1f1f2"}
+                          strokeDasharray={ratio === 0 ? undefined : "3 4"}
+                        />
+                        <text
+                          x={hPad.left - 8}
+                          y={y + 3}
+                          textAnchor="end"
+                          className="fill-zinc-400"
+                          fontSize="10"
+                        >
+                          {tickVal}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {hourly.map((slot) => {
+                    const centerX = hPad.left + slot.hour * hSlot + hSlot / 2;
+                    const barX = centerX - hBarW / 2;
+                    const barY = yHour(slot.txCount);
+                    const baseY = yHour(0);
+                    const barH = Math.max(baseY - barY, 0);
+                    const isPeak =
+                      peakHour !== null && slot.txCount === peakHour.txCount;
+
+                    return (
+                      <g key={slot.hour}>
+                        <rect
+                          x={hPad.left + slot.hour * hSlot}
+                          y={hPad.top}
+                          width={hSlot}
+                          height={hInnerH}
+                          fill="transparent"
+                        >
+                          <title>
+                            {`Jam ${formatHourRange(slot.hour)}\nTransaksi: ${
+                              slot.txCount
+                            } faktur\nOmset: ${formatRupiah(
+                              slot.revenue
+                            )}\nLaba: ${formatRupiah(slot.profit)}`}
+                          </title>
+                        </rect>
+
+                        <rect
+                          x={barX}
+                          y={slot.txCount > 0 ? barY : baseY - 2}
+                          width={hBarW}
+                          height={slot.txCount > 0 ? barH : 2}
+                          rx={4}
+                          fill={
+                            isPeak
+                              ? "url(#peakHourBar)"
+                              : slot.txCount > 0
+                                ? "#d9a992"
+                                : "#f4f4f5"
+                          }
+                        />
+
+                        {slot.txCount > 0 && (
+                          <text
+                            x={centerX}
+                            y={barY - 5}
+                            textAnchor="middle"
+                            className={
+                              isPeak
+                                ? "fill-[#87482D] font-bold"
+                                : "fill-zinc-500 font-semibold"
+                            }
+                            fontSize="9"
+                          >
+                            {slot.txCount}
+                          </text>
+                        )}
+
+                        <text
+                          x={centerX}
+                          y={hHeight - 10}
+                          textAnchor="middle"
+                          className={
+                            isPeak
+                              ? "fill-[#87482D] font-bold"
+                              : "fill-zinc-500"
+                          }
+                          fontSize="10"
+                        >
+                          {slot.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              );
+            })()}
+          </div>
+        )}
+      </div>
+
       {/* Main Table Card */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
         {/* Search header */}
@@ -812,7 +1042,10 @@ export function ProfitReportClient({
                       {record.invoiceNo}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-xs text-zinc-500">
-                      {formatDate(record.date)}
+                      <div>{formatDate(record.date)}</div>
+                      <div className="mt-0.5 text-[10px] tabular-nums text-zinc-400">
+                        {formatTime(record.date)}
+                      </div>
                     </td>
                     <td className="px-5 py-3.5">
                       <p className="font-semibold text-zinc-900">

@@ -119,6 +119,29 @@ type StatusFilter = "ALL" | "PAID" | "UNPAID" | "PARTIAL" | "CANCELLED";
 
 const PAGE_SIZE = 7;
 
+function toLocalDateTimeInput(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate()
+  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatSaleDate(value: string | Date) {
+  return new Date(value).toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatSaleTime(value: string | Date) {
+  return new Date(value).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 function initials(name: string) {
   return name
     .split(" ")
@@ -286,9 +309,8 @@ export function SalesClient({
 
   const [customerId, setCustomerId] = useState<string>("");
   const [salesmanId, setSalesmanId] = useState<string>("");
-  const [saleDate, setSaleDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [saleDate, setSaleDate] = useState(() => toLocalDateTimeInput());
+  const [saleDateTouched, setSaleDateTouched] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const cartListRef = useRef<HTMLDivElement>(null);
   const [discountType, setDiscountType] = useState<AdjustmentType>("NOMINAL");
@@ -417,7 +439,8 @@ export function SalesClient({
     setError("");
     setCustomerId("");
     setSalesmanId("");
-    setSaleDate(new Date().toISOString().slice(0, 10));
+    setSaleDate(toLocalDateTimeInput());
+    setSaleDateTouched(false);
     setDiscountType("NOMINAL");
     setDiscountValue(0);
     setTaxType("PERCENT");
@@ -547,10 +570,14 @@ export function SalesClient({
     }
 
     startTransition(async () => {
+      const parsedSaleDate =
+        saleDateTouched && saleDate ? new Date(saleDate) : new Date();
       const res = await createSaleAction({
         customerId: customerId ? Number(customerId) : undefined,
         salesmanId: salesmanId ? Number(salesmanId) : undefined,
-        date: new Date(saleDate),
+        date: Number.isNaN(parsedSaleDate.getTime())
+          ? new Date()
+          : parsedSaleDate,
         items: cart.map((item) => ({
           productId: Number(item.productId),
           unitId: Number(item.unitId),
@@ -993,11 +1020,13 @@ export function SalesClient({
                         </div>
                       </td>
                       <td className="px-5 py-3.5 text-[12px] text-zinc-500">
-                        {new Date(sale.date).toLocaleDateString("id-ID", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
+                        <div className="font-medium text-zinc-600">
+                          {formatSaleDate(sale.date)}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1 text-[10px] tabular-nums text-zinc-400">
+                          <Clock3 className="size-3" />
+                          {formatSaleTime(sale.date)}
+                        </div>
                       </td>
                       <td className="px-5 py-3.5 text-[12px] text-zinc-500">
                         {sale.salesman?.name ?? "-"}
@@ -1168,12 +1197,15 @@ export function SalesClient({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="saleDate">Tanggal Penjualan</Label>
+              <Label htmlFor="saleDate">Tanggal &amp; Jam Penjualan</Label>
               <Input
                 id="saleDate"
-                type="date"
+                type="datetime-local"
                 value={saleDate}
-                onChange={(event) => setSaleDate(event.target.value)}
+                onChange={(event) => {
+                  setSaleDate(event.target.value);
+                  setSaleDateTouched(true);
+                }}
               />
             </div>
           </div>
@@ -1677,15 +1709,22 @@ export function SalesClient({
                 </div>
                 <div>
                   <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
-                    Tanggal Transaksi
+                    Tanggal &amp; Jam Transaksi
                   </dt>
-                  <dd className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-zinc-800">
+                  <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-zinc-800">
                     <CalendarDays className="size-3.5 text-zinc-400" />
-                    {new Date(selectedSale.date).toLocaleDateString("id-ID", {
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                    })}
+                    <span>
+                      {new Date(selectedSale.date).toLocaleDateString("id-ID", {
+                        day: "numeric",
+                        month: "long",
+                        year: "numeric",
+                      })}
+                    </span>
+                    <span className="text-zinc-300">·</span>
+                    <span className="inline-flex items-center gap-1 tabular-nums text-zinc-600">
+                      <Clock3 className="size-3.5 text-zinc-400" />
+                      {formatSaleTime(selectedSale.date)}
+                    </span>
                   </dd>
                 </div>
               </dl>
