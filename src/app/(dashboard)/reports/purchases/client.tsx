@@ -7,9 +7,13 @@ import {
   Truck,
   TrendingDown,
   Building,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+
+const PAGE_SIZE = 10;
 
 interface PurchaseReportRecord {
   id: number;
@@ -42,6 +46,7 @@ export function PurchasesReportClient({
 }) {
   const [search, setSearch] = useState("");
   const [selectedSupplier, setSelectedSupplier] = useState<string>("ALL");
+  const [page, setPage] = useState(1);
 
   const filtered = purchases.filter((p) => {
     const matchSearch =
@@ -54,6 +59,13 @@ export function PurchasesReportClient({
 
     return matchSearch && matchSup;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paginated = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
 
   const totalSpending = filtered.reduce((sum, p) => sum + Number(p.total), 0);
   const totalInvoices = filtered.length;
@@ -104,14 +116,20 @@ export function PurchasesReportClient({
               <Input
                 placeholder="Cari no faktur atau supplier..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 className="pl-9 h-10 rounded-xl"
               />
             </div>
 
             <Select
               value={selectedSupplier}
-              onChange={(e) => setSelectedSupplier(e.target.value)}
+              onChange={(e) => {
+                setSelectedSupplier(e.target.value);
+                setPage(1);
+              }}
               className="h-10 text-xs w-48"
             >
               <option value="ALL">Semua Supplier</option>
@@ -151,9 +169,11 @@ export function PurchasesReportClient({
                   </td>
                 </tr>
               ) : (
-                filtered.map((p, i) => (
+                paginated.map((p, i) => (
                   <tr key={p.id} className="hover:bg-zinc-50/70 transition-colors">
-                    <td className="px-5 py-3.5 text-zinc-400 text-xs">{i + 1}</td>
+                    <td className="px-5 py-3.5 text-zinc-400 text-xs">
+                      {(currentPage - 1) * PAGE_SIZE + i + 1}
+                    </td>
                     <td className="px-5 py-3.5 font-bold font-mono text-xs text-zinc-900">
                       {p.invoiceNo}
                     </td>
@@ -182,6 +202,74 @@ export function PurchasesReportClient({
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-zinc-100 bg-zinc-50/40">
+            <span className="text-xs text-zinc-500">
+              Menampilkan{" "}
+              <span className="font-semibold text-zinc-700">
+                {(currentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(currentPage * PAGE_SIZE, filtered.length)}
+              </span>{" "}
+              dari <span className="font-semibold text-zinc-700">{filtered.length}</span> faktur
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1}
+                className="p-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                aria-label="Halaman sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                .filter(
+                  (p) =>
+                    p === 1 ||
+                    p === totalPages ||
+                    Math.abs(p - currentPage) <= 1
+                )
+                .reduce<(number | "ellipsis")[]>((acc, p, idx, arr) => {
+                  if (idx > 0 && p - arr[idx - 1] > 1) acc.push("ellipsis");
+                  acc.push(p);
+                  return acc;
+                }, [])
+                .map((p, idx) =>
+                  p === "ellipsis" ? (
+                    <span
+                      key={`ellipsis-${idx}`}
+                      className="px-2 text-xs text-zinc-400"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPage(p)}
+                      className={`min-w-8 h-8 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                        p === currentPage
+                          ? "bg-[#87482D] text-white shadow-sm"
+                          : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  )
+                )}
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage >= totalPages}
+                className="p-1.5 rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                aria-label="Halaman berikutnya"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
