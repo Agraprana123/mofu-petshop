@@ -120,7 +120,10 @@ export async function generateProductCode(categoryId?: number) {
  */
 export async function getProductSalesHistory(productId: number) {
   const items = await prisma.saleItem.findMany({
-    where: { productId },
+    where: {
+      productId,
+      sale: { paymentStatus: { not: "CANCELLED" } },
+    },
     orderBy: { sale: { date: "desc" } },
     take: 100,
     include: {
