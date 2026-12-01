@@ -1,14 +1,19 @@
 import { prisma } from "@/lib/db";
+import { getPeakHourStats } from "@/server/services/peak-hour.service";
 import { ProfitReportClient } from "./client";
 
 export const dynamic = "force-dynamic";
 
-/** Kunci tanggal lokal (YYYY-MM-DD) agar konsisten dengan filter di client. */
+const wibDateFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Kunci tanggal WIB (YYYY-MM-DD) agar konsisten di server UTC maupun client. */
 function dateKey(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
-    2,
-    "0"
-  )}-${String(date.getDate()).padStart(2, "0")}`;
+  return wibDateFormat.format(date);
 }
 
 export default async function ProfitReportPage() {
@@ -61,11 +66,15 @@ export default async function ProfitReportPage() {
       ? dateKey(new Date(records[records.length - 1].date))
       : dateKey(new Date(now.getFullYear(), now.getMonth(), 1));
 
+  // Agregasi jam ramai dihitung di database (WIB), bukan di browser.
+  const peakHours = await getPeakHourStats(defaultFrom, defaultTo);
+
   return (
     <ProfitReportClient
       records={JSON.parse(JSON.stringify(records))}
       defaultFrom={defaultFrom}
       defaultTo={defaultTo}
+      peakHours={JSON.parse(JSON.stringify(peakHours))}
     />
   );
 }

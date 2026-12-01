@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   CalendarDays,
@@ -9,6 +9,7 @@ import {
   Clock3,
   DollarSign,
   Flame,
+  Info,
   Percent,
   RotateCcw,
   Search,
@@ -20,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { getPeakHourStatsAction } from "@/server/actions/peak-hour.action";
+import type { PeakHourStats } from "@/server/services/peak-hour.service";
 
 interface ProfitRecord {
   id: number;
@@ -37,6 +40,16 @@ interface ProfitRecord {
 
 const PAGE_SIZES = [10, 25, 50, 100];
 const MS_PER_DAY = 86_400_000;
+/** Index = EXTRACT(DOW) PostgreSQL / Date#getDay(): 0 = Minggu. */
+const DAY_LABELS = [
+  "Minggu",
+  "Senin",
+  "Selasa",
+  "Rabu",
+  "Kamis",
+  "Jumat",
+  "Sabtu",
+];
 
 /** Kunci tanggal lokal (YYYY-MM-DD), sama seperti yang dipakai di server. */
 function dateKey(value: Date | string) {
@@ -80,6 +93,11 @@ function formatHourRange(hour: number) {
   return `${start}:00 – ${end}:00`;
 }
 
+/** Rata-rata dengan satu desimal ala Indonesia: 5,2. */
+function formatAverage(value: number) {
+  return value.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+}
+
 function formatShortDate(key: string) {
   return new Date(`${key}T00:00:00`).toLocaleDateString("id-ID", {
     day: "2-digit",
@@ -115,29 +133,6 @@ function niceCeil(value: number) {
   const step =
     normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
   return step * magnitude;
-}
-
-/** Kurva halus (Catmull-Rom → cubic Bézier) untuk grafik area. */
-function buildSmoothPath(points: { x: number; y: number }[]) {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-
-  let path = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const p0 = points[i - 1] ?? points[i];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[i + 2] ?? p2;
-    const tension = 0.16;
-    const c1x = p1.x + (p2.x - p0.x) * tension;
-    const c1y = p1.y + (p2.y - p0.y) * tension;
-    const c2x = p2.x - (p3.x - p1.x) * tension;
-    const c2y = p2.y - (p3.y - p1.y) * tension;
-    path += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(
-      2
-    )} ${c2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
-  }
-  return path;
 }
 
 function addDays(date: Date, days: number) {
@@ -182,10 +177,12 @@ export function ProfitReportClient({
   records,
   defaultFrom,
   defaultTo,
+  peakHours,
 }: {
   records: ProfitRecord[];
   defaultFrom: string;
   defaultTo: string;
+  peakHours: PeakHourStats;
 }) {
   // Nilai yang sedang diisi di filter vs nilai yang sudah diterapkan.
   const [draftFrom, setDraftFrom] = useState(defaultFrom);
@@ -195,8 +192,47 @@ export function ProfitReportClient({
   const [search, setSearch] = useState("");
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
-  const [hourMetric, setHourMetric] = useState<"tx" | "revenue">("tx");
-  const [hoverHour, setHoverHour] = useState<number | null>(null);
+
+  // Jam ramai: agregat dikirim server, lalu difilter per hari di UI.
+  const [peakData, setPeakData] = useState<PeakHourStats>(peakHours);
+  const [peakDay, setPeakDay] = useState<number | "all">("all");
+  const [selectedPeakHour, setSelectedPeakHour] = useState<number | null>(null);
+  const [peakLoading, setPeakLoading] = useState(false);
+  const peakRequestId = useRef(0);
+
+  /**
+   * Ambil agregat jam ramai untuk periode baru. Tetap dihitung di database;
+   * hanya dipanggil dari event handler supaya tidak ada setState di effect.
+   */
+  function loadPeakHours(nextFrom: string, nextTo: string) {
+    const requestId = ++peakRequestId.current;
+    setSelectedPeakHour(null);
+
+    if (nextFrom === defaultFrom && nextTo === defaultTo) {
+      setPeakData(peakHours);
+      setPeakLoading(false);
+      return;
+    }
+
+    setPeakLoading(true);
+    getPeakHourStatsAction(nextFrom, nextTo)
+      .then((data) => {
+        if (peakRequestId.current === requestId) setPeakData(data);
+      })
+      .catch(() => {
+        if (peakRequestId.current === requestId) {
+          setPeakData({
+            openDays: 0,
+            openDaysByWeekday: [0, 0, 0, 0, 0, 0, 0],
+            allHours: [],
+            byWeekday: [],
+          });
+        }
+      })
+      .finally(() => {
+        if (peakRequestId.current === requestId) setPeakLoading(false);
+      });
+  }
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -286,79 +322,97 @@ export function ProfitReportClient({
     1
   );
 
-  // Grafik jam ramai pembelian (00:00 - 23:59), hitung faktur unik per jam.
-  const hourly = useMemo(() => {
-    const buckets = Array.from({ length: 24 }, (_, hour) => ({
-      hour,
-      label: String(hour).padStart(2, "0"),
-      invoices: new Set<string>(),
-      revenue: 0,
-      profit: 0,
-    }));
+  // ---- Jam ramai -----------------------------------------------------------
+  // Data mentah sudah diagregasi per (hari, jam) di database (WIB).
+  const peakWeekday = peakDay === "all" ? null : peakDay;
 
-    for (const record of filtered) {
-      const hour = new Date(record.date).getHours();
-      const bucket = buckets[hour];
-      if (!bucket) continue;
-      bucket.invoices.add(record.invoiceNo);
-      bucket.revenue += record.revenue;
-      bucket.profit += record.grossProfit;
+  const peakOpenDays =
+    peakWeekday === null
+      ? peakData.openDays
+      : peakData.openDaysByWeekday[peakWeekday] ?? 0;
+
+  const peakCells = useMemo(() => {
+    if (peakWeekday === null) {
+      const byHour = new Map(peakData.allHours.map((cell) => [cell.hour, cell]));
+      return Array.from(
+        { length: 24 },
+        (_, hour) =>
+          byHour.get(hour) ?? {
+            weekday: -1,
+            hour,
+            invoices: 0,
+            revenue: 0,
+            profit: 0,
+          }
+      );
     }
 
-    return buckets.map((bucket) => ({
-      hour: bucket.hour,
-      label: bucket.label,
-      txCount: bucket.invoices.size,
-      revenue: bucket.revenue,
-      profit: bucket.profit,
-    }));
-  }, [filtered]);
-
-  const totalUniqueInvoices = useMemo(
-    () => hourly.reduce((sum, item) => sum + item.txCount, 0),
-    [hourly]
-  );
-
-  const maxHourlyTx = Math.max(...hourly.map((item) => item.txCount), 0);
-
-  const peakHour = useMemo(() => {
-    if (maxHourlyTx <= 0) return null;
-    return hourly.reduce((best, item) =>
-      item.txCount > best.txCount ||
-      (item.txCount === best.txCount && item.revenue > best.revenue)
-        ? item
-        : best
+    const byHour = new Map(
+      peakData.byWeekday
+        .filter((cell) => cell.weekday === peakWeekday)
+        .map((cell) => [cell.hour, cell])
     );
-  }, [hourly, maxHourlyTx]);
-
-  const hourlyYMax = Math.max(
-    4,
-    Math.ceil((maxHourlyTx * 1.25) / 4) * 4
-  );
-
-  const activeHours = useMemo(
-    () => hourly.filter((item) => item.txCount > 0).length,
-    [hourly]
-  );
-
-  const avgPerActiveHour =
-    activeHours > 0 ? totalUniqueInvoices / activeHours : 0;
-
-  const peakMargin =
-    peakHour && peakHour.revenue > 0
-      ? (peakHour.profit / peakHour.revenue) * 100
-      : 0;
-
-  const revenuePeakHour = useMemo(() => {
-    if (hourly.every((item) => item.revenue <= 0)) return null;
-    return hourly.reduce((best, item) =>
-      item.revenue > best.revenue ? item : best
+    return Array.from(
+      { length: 24 },
+      (_, hour) =>
+        byHour.get(hour) ?? {
+          weekday: peakWeekday,
+          hour,
+          invoices: 0,
+          revenue: 0,
+          profit: 0,
+        }
     );
-  }, [hourly]);
+  }, [peakData, peakWeekday]);
 
-  const hourlyRevenueYMax = niceCeil(
-    Math.max(...hourly.map((item) => item.revenue), 0) * 1.15
+  const averageAt = (cell: { invoices: number; revenue: number; profit: number }) =>
+    peakOpenDays > 0
+      ? {
+          invoices: cell.invoices / peakOpenDays,
+          revenue: cell.revenue / peakOpenDays,
+          profit: cell.profit / peakOpenDays,
+        }
+      : { invoices: 0, revenue: 0, profit: 0 };
+
+  // Jam tersibuk = rata-rata faktur tertinggi (seri bila omzet lebih besar).
+  const busiestHour = useMemo(() => {
+    let best: { hour: number; avg: number; revenue: number } | null = null;
+    for (const cell of peakCells) {
+      const avg = peakOpenDays > 0 ? cell.invoices / peakOpenDays : 0;
+      if (avg <= 0) continue;
+      if (
+        !best ||
+        avg > best.avg ||
+        (avg === best.avg && cell.revenue > best.revenue)
+      ) {
+        best = { hour: cell.hour, avg, revenue: cell.revenue };
+      }
+    }
+    return best;
+  }, [peakCells, peakOpenDays]);
+
+  const activePeakHour = selectedPeakHour ?? busiestHour?.hour ?? null;
+  const activePeakCell =
+    activePeakHour !== null ? peakCells[activePeakHour] : null;
+  const activePeakAvg = activePeakCell ? averageAt(activePeakCell) : null;
+
+  // Rentang jam yang ditampilkan: 06:00–22:00, melebar bila ada data di luar.
+  const hoursWithSales = peakCells
+    .filter((cell) => cell.invoices > 0)
+    .map((cell) => cell.hour);
+  const firstHour =
+    hoursWithSales.length > 0 ? Math.min(6, ...hoursWithSales) : 6;
+  const lastHour =
+    hoursWithSales.length > 0 ? Math.max(22, ...hoursWithSales) : 22;
+  const visiblePeakCells = peakCells.slice(firstHour, lastHour + 1);
+  const maxAverageInvoices = Math.max(
+    ...visiblePeakCells.map((cell) => averageAt(cell).invoices),
+    0
   );
+
+  const peakHasData = peakOpenDays > 0;
+  const activeIsBusiest =
+    activePeakHour !== null && busiestHour?.hour === activePeakHour;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -380,6 +434,7 @@ export function ProfitReportClient({
     setFrom(appliedFrom);
     setTo(appliedTo);
     setPage(1);
+    loadPeakHours(appliedFrom, appliedTo);
   }
 
   function applyPreset(preset: "TODAY" | "7D" | "30D" | "MONTH" | "ALL") {
@@ -392,6 +447,7 @@ export function ProfitReportClient({
       setFrom("");
       setTo("");
       setPage(1);
+      loadPeakHours("", "");
       return;
     }
 
@@ -405,6 +461,7 @@ export function ProfitReportClient({
     setFrom(dateKey(start));
     setTo(todayKey);
     setPage(1);
+    loadPeakHours(dateKey(start), todayKey);
   }
 
   function resetFilters() {
@@ -415,6 +472,7 @@ export function ProfitReportClient({
     setTo(defaultTo);
     setPageSize(25);
     setPage(1);
+    loadPeakHours(defaultFrom, defaultTo);
   }
 
   // Skala diagram.
@@ -847,426 +905,209 @@ export function ProfitReportClient({
         </div>
       </div>
 
-      {/* Grafik Jam Ramai Pembelian */}
+      {/* Jam Ramai */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-xs">
         <div className="flex flex-col gap-3 border-b border-zinc-100 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900">
-              <Clock3 className="size-4 text-[#87482D]" />
-              Pola Jam Ramai Pembelian
+              <Clock3 className="size-4 text-[#8B4A2F]" />
+              Jam Ramai
             </h2>
             <p className="mt-0.5 text-[11px] text-zinc-400">
-              Sebaran transaksi sepanjang hari (00:00 – 23:59)
+              Rata-rata faktur per jam dari hari buka pada periode terpilih
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-full border border-zinc-200 bg-zinc-50 p-0.5">
-              {(
-                [
-                  { key: "tx", label: "Transaksi" },
-                  { key: "revenue", label: "Omzet" },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  onClick={() => {
-                    setHourMetric(option.key);
-                    setHoverHour(null);
-                  }}
-                  className={cn(
-                    "rounded-full px-3 py-1 text-[11px] font-semibold transition-colors",
-                    hourMetric === option.key
-                      ? "bg-[#87482D] text-white shadow-sm"
-                      : "text-zinc-500 hover:text-zinc-700"
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium tabular-nums text-zinc-500">
-              {totalUniqueInvoices.toLocaleString("id-ID")} faktur
-            </span>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPeakDay("all");
+                setSelectedPeakHour(null);
+              }}
+              aria-pressed={peakWeekday === null}
+              className={cn(
+                "rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                peakWeekday === null
+                  ? "border-[#8B4A2F] bg-[#8B4A2F] text-white"
+                  : "border-zinc-200 bg-white text-zinc-500 hover:border-[#8B4A2F]/30 hover:text-[#8B4A2F]"
+              )}
+            >
+              Semua
+            </button>
+            {[1, 2, 3, 4, 5, 6, 0].map((weekday) => (
+              <button
+                key={weekday}
+                type="button"
+                onClick={() => {
+                  setPeakDay(weekday);
+                  setSelectedPeakHour(null);
+                }}
+                aria-pressed={peakWeekday === weekday}
+                className={cn(
+                  "rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors",
+                  peakWeekday === weekday
+                    ? "border-[#8B4A2F] bg-[#8B4A2F] text-white"
+                    : "border-zinc-200 bg-white text-zinc-500 hover:border-[#8B4A2F]/30 hover:text-[#8B4A2F]"
+                )}
+              >
+                {DAY_LABELS[weekday]}
+              </button>
+            ))}
           </div>
         </div>
 
-        {totalUniqueInvoices === 0 ? (
+        {!peakHasData ? (
           <div className="px-5 py-14 text-center text-zinc-400">
             <Clock3 className="mx-auto mb-2 size-8 opacity-40" />
-            <p className="text-sm">Belum ada transaksi pada periode ini</p>
+            <p className="text-sm">
+              {peakLoading ? "Memuat data jam ramai…" : "Belum ada data"}
+            </p>
+            {!peakLoading && (
+              <p className="mt-1 text-[11px]">
+                {peakWeekday === null
+                  ? "Tidak ada faktur penjualan pada periode ini."
+                  : `Tidak ada faktur pada hari ${
+                      DAY_LABELS[peakWeekday]
+                    } di periode ini.`}
+              </p>
+            )}
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-2 gap-px border-b border-zinc-100 bg-zinc-100/70 lg:grid-cols-4">
-              {[
-                {
-                  Icon: Flame,
-                  label: "Jam tersibuk",
-                  value: peakHour ? formatHourRange(peakHour.hour) : "—",
-                  hint: peakHour
-                    ? `${peakHour.txCount} faktur · ${formatCompactRupiah(
-                        peakHour.revenue
-                      )}`
-                    : "Belum ada data",
-                },
-                {
-                  Icon: TrendingUp,
-                  label: "Rata-rata per jam aktif",
-                  value: `${avgPerActiveHour.toFixed(1)} faktur`,
-                  hint: `dari ${activeHours} jam aktif`,
-                },
-                {
-                  Icon: DollarSign,
-                  label: "Omzet tertinggi",
-                  value: revenuePeakHour
-                    ? formatCompactRupiah(revenuePeakHour.revenue)
-                    : "—",
-                  hint: revenuePeakHour
-                    ? `jam ${formatHourRange(revenuePeakHour.hour)}`
-                    : "Belum ada data",
-                },
-                {
-                  Icon: Percent,
-                  label: "Margin jam tersibuk",
-                  value: `${peakMargin.toFixed(1)}%`,
-                  hint: peakHour
-                    ? `laba ${formatCompactRupiah(peakHour.profit)}`
-                    : "Belum ada data",
-                },
-              ].map((stat) => (
-                <div key={stat.label} className="bg-white px-4 py-3">
-                  <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
-                    <stat.Icon className="size-3 text-[#87482D]/70" />
-                    {stat.label}
-                  </p>
-                  <p className="mt-1 text-[13px] font-bold tabular-nums text-zinc-900">
-                    {stat.value}
-                  </p>
-                  <p className="mt-0.5 text-[10px] tabular-nums text-zinc-400">
-                    {stat.hint}
-                  </p>
-                </div>
+          <div
+            className={cn(
+              "px-4 pb-5 pt-5 transition-opacity sm:px-5",
+              peakLoading && "opacity-60"
+            )}
+          >
+            {peakOpenDays < 7 && (
+              <p className="mb-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-[10px] font-medium text-amber-700">
+                <Info className="size-3" />
+                Data masih sedikit — baru {peakOpenDays} hari buka pada periode
+                ini.
+              </p>
+            )}
+
+            <div
+              className="flex items-end gap-[2px] sm:gap-1.5"
+              style={{ height: 190 }}
+              role="group"
+              aria-label="Rata-rata faktur per jam"
+            >
+              {visiblePeakCells.map((cell) => {
+                const avg = averageAt(cell);
+                const isActive = cell.hour === activePeakHour;
+                // Sisakan ruang di atas batang tertinggi untuk angka rata-rata.
+                const heightPercent =
+                  maxAverageInvoices > 0
+                    ? (avg.invoices / maxAverageInvoices) * 88
+                    : 0;
+
+                return (
+                  <button
+                    key={cell.hour}
+                    type="button"
+                    onClick={() => setSelectedPeakHour(cell.hour)}
+                    onMouseEnter={() => setSelectedPeakHour(cell.hour)}
+                    onFocus={() => setSelectedPeakHour(cell.hour)}
+                    aria-pressed={isActive}
+                    aria-label={`Jam ${formatHourRange(
+                      cell.hour
+                    )}: rata-rata ${formatAverage(
+                      avg.invoices
+                    )} faktur per hari buka`}
+                    className="group relative flex h-full min-w-0 flex-1 cursor-pointer items-end justify-center rounded-t-md outline-none focus-visible:ring-2 focus-visible:ring-[#8B4A2F]/30"
+                  >
+                    {cell.invoices > 0 && (
+                      <span
+                        className={cn(
+                          "pointer-events-none absolute left-1/2 -translate-x-1/2 text-[8px] font-semibold tabular-nums sm:text-[9px]",
+                          isActive ? "text-[#8B4A2F]" : "text-zinc-400"
+                        )}
+                        style={{
+                          bottom: `calc(${Math.max(heightPercent, 2)}% + 4px)`,
+                        }}
+                      >
+                        {formatAverage(avg.invoices)}
+                      </span>
+                    )}
+                    <div
+                      className="w-full max-w-[26px] rounded-t-[4px] transition-colors"
+                      style={{
+                        height: `${Math.max(
+                          heightPercent,
+                          cell.invoices > 0 ? 3 : 1.5
+                        )}%`,
+                        backgroundColor: isActive ? "#8B4A2F" : "#D8C2B4",
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-2 flex gap-[2px] sm:gap-1.5">
+              {visiblePeakCells.map((cell) => (
+                <span
+                  key={cell.hour}
+                  className={cn(
+                    "flex-1 text-center text-[9px] tabular-nums",
+                    cell.hour === activePeakHour
+                      ? "font-bold text-[#8B4A2F]"
+                      : "text-zinc-400"
+                  )}
+                >
+                  {String(cell.hour).padStart(2, "0")}
+                </span>
               ))}
             </div>
 
-            <div className="px-2 pb-3 pt-5 sm:px-4">
-              <div className="relative">
-                {(() => {
-                  const cW = 780;
-                  const cH = 250;
-                  const pad = { top: 26, right: 14, bottom: 30, left: 46 };
-                  const innerW = cW - pad.left - pad.right;
-                  const innerH = cH - pad.top - pad.bottom;
-                  const slotW = innerW / 24;
-                  const baseY = pad.top + innerH;
-                  const isRevenue = hourMetric === "revenue";
-                  const maxVal = isRevenue ? hourlyRevenueYMax : hourlyYMax;
-                  const series = hourly.map((item) => ({
-                    ...item,
-                    value: isRevenue ? item.revenue : item.txCount,
-                  }));
-                  const xAt = (hour: number) =>
-                    pad.left + hour * slotW + slotW / 2;
-                  const yAt = (value: number) =>
-                    baseY - (value / maxVal) * innerH;
-                  const points = series.map((item) => ({
-                    x: xAt(item.hour),
-                    y: yAt(item.value),
-                  }));
-                  const linePath = buildSmoothPath(points);
-                  const lastPoint = points[points.length - 1];
-                  const areaPath = lastPoint
-                    ? `${linePath} L ${lastPoint.x} ${baseY} L ${points[0].x} ${baseY} Z`
-                    : "";
-
-                  let peakSlot: (typeof series)[number] | null = null;
-                  for (const item of series) {
-                    if (item.value > (peakSlot?.value ?? 0)) peakSlot = item;
-                  }
-
-                  const hovered =
-                    hoverHour !== null ? series[hoverHour] : null;
-                  const hoverX = hoverHour !== null ? xAt(hoverHour) : 0;
-                  const hoverY = hovered ? yAt(hovered.value) : baseY;
-                  const formatTick = (value: number) =>
-                    isRevenue
-                      ? formatCompactRupiah(value)
-                      : String(Math.round(value));
-
-                  return (
-                    <>
-                      <svg
-                        viewBox={`0 0 ${cW} ${cH}`}
-                        role="img"
-                        aria-label="Grafik pola jam ramai pembelian"
-                        className="h-auto w-full touch-none select-none"
-                        onMouseMove={(event) => {
-                          const rect =
-                            event.currentTarget.getBoundingClientRect();
-                          const x =
-                            ((event.clientX - rect.left) / rect.width) * cW;
-                          const hour = Math.floor(
-                            (x - pad.left) / slotW
-                          );
-                          setHoverHour(hour >= 0 && hour <= 23 ? hour : null);
-                        }}
-                        onMouseLeave={() => setHoverHour(null)}
-                      >
-                        <defs>
-                          <linearGradient
-                            id="peakHourArea"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="0%"
-                              stopColor="#87482D"
-                              stopOpacity="0.28"
-                            />
-                            <stop
-                              offset="65%"
-                              stopColor="#b07a5e"
-                              stopOpacity="0.08"
-                            />
-                            <stop
-                              offset="100%"
-                              stopColor="#87482D"
-                              stopOpacity="0"
-                            />
-                          </linearGradient>
-                          <linearGradient
-                            id="peakHourLine"
-                            x1="0"
-                            y1="0"
-                            x2="1"
-                            y2="0"
-                          >
-                            <stop offset="0%" stopColor="#b07a5e" />
-                            <stop offset="100%" stopColor="#87482D" />
-                          </linearGradient>
-                          <clipPath id="peakHourClip">
-                            <rect
-                              x={pad.left}
-                              y={pad.top - 6}
-                              width={innerW}
-                              height={innerH + 6}
-                            />
-                          </clipPath>
-                        </defs>
-
-                        {/* Penanda jam malam */}
-                        {series.map((slot) =>
-                          slot.hour < 6 || slot.hour >= 22 ? (
-                            <rect
-                              key={`night-${slot.hour}`}
-                              x={pad.left + slot.hour * slotW}
-                              y={pad.top}
-                              width={slotW}
-                              height={innerH}
-                              fill="#faf7f4"
-                            />
-                          ) : null
-                        )}
-
-                        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-                          const value = maxVal * ratio;
-                          const y = yAt(value);
-                          return (
-                            <g key={ratio}>
-                              <line
-                                x1={pad.left}
-                                x2={cW - pad.right}
-                                y1={y}
-                                y2={y}
-                                stroke={ratio === 0 ? "#e4e4e7" : "#f4f4f5"}
-                                strokeDasharray={
-                                  ratio === 0 ? undefined : "3 5"
-                                }
-                              />
-                              <text
-                                x={pad.left - 10}
-                                y={y + 3}
-                                textAnchor="end"
-                                className="fill-zinc-400"
-                                fontSize="9.5"
-                              >
-                                {formatTick(value)}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        <g clipPath="url(#peakHourClip)">
-                          <path d={areaPath} fill="url(#peakHourArea)" />
-                          <path
-                            d={linePath}
-                            fill="none"
-                            stroke="url(#peakHourLine)"
-                            strokeWidth={2.4}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </g>
-
-                        {/* Titik data */}
-                        {series.map((slot) =>
-                          slot.value > 0 ? (
-                            <circle
-                              key={`dot-${slot.hour}`}
-                              cx={xAt(slot.hour)}
-                              cy={yAt(slot.value)}
-                              r={2.4}
-                              fill="#fff"
-                              stroke="#a8613f"
-                              strokeWidth={1.6}
-                            >
-                              <title>
-                                {`Jam ${formatHourRange(slot.hour)}\n${
-                                  slot.txCount
-                                } faktur\nOmset: ${formatRupiah(
-                                  slot.revenue
-                                )}\nLaba: ${formatRupiah(slot.profit)}`}
-                              </title>
-                            </circle>
-                          ) : null
-                        )}
-
-                        {/* Titik puncak */}
-                        {peakSlot ? (
-                          <g>
-                            <line
-                              x1={xAt(peakSlot.hour)}
-                              x2={xAt(peakSlot.hour)}
-                              y1={yAt(peakSlot.value)}
-                              y2={baseY}
-                              stroke="#87482D"
-                              strokeWidth={1}
-                              strokeDasharray="3 4"
-                              opacity={0.3}
-                            />
-                            <circle
-                              cx={xAt(peakSlot.hour)}
-                              cy={yAt(peakSlot.value)}
-                              r={9}
-                              fill="#87482D"
-                              opacity={0.1}
-                            />
-                            <circle
-                              cx={xAt(peakSlot.hour)}
-                              cy={yAt(peakSlot.value)}
-                              r={4.2}
-                              fill="#87482D"
-                              stroke="#fff"
-                              strokeWidth={2}
-                            />
-                            <text
-                              x={Math.min(
-                                Math.max(xAt(peakSlot.hour), pad.left + 26),
-                                cW - pad.right - 26
-                              )}
-                              y={yAt(peakSlot.value) - 14}
-                              textAnchor="middle"
-                              fontSize="9.5"
-                              fontWeight={700}
-                              fill="#87482D"
-                            >
-                              {isRevenue
-                                ? formatCompactRupiah(peakSlot.revenue)
-                                : `${peakSlot.txCount} faktur`}
-                            </text>
-                          </g>
-                        ) : null}
-
-                        {/* Panduan hover */}
-                        {hovered ? (
-                          <g pointerEvents="none">
-                            <line
-                              x1={hoverX}
-                              x2={hoverX}
-                              y1={pad.top}
-                              y2={baseY}
-                              stroke="#87482D"
-                              strokeWidth={1}
-                              strokeDasharray="3 4"
-                              opacity={0.35}
-                            />
-                            <circle
-                              cx={hoverX}
-                              cy={hoverY}
-                              r={5}
-                              fill="#fff"
-                              stroke="#87482D"
-                              strokeWidth={2.5}
-                            />
-                          </g>
-                        ) : null}
-
-                        {/* Label jam */}
-                        {series.map((slot) =>
-                          slot.hour % 2 === 0 ? (
-                            <text
-                              key={`label-${slot.hour}`}
-                              x={xAt(slot.hour)}
-                              y={cH - 10}
-                              textAnchor="middle"
-                              fontSize="9.5"
-                              fontWeight={
-                                hoverHour === slot.hour ? 700 : 400
-                              }
-                              className={
-                                hoverHour === slot.hour
-                                  ? "fill-[#87482D]"
-                                  : "fill-zinc-400"
-                              }
-                            >
-                              {slot.label}
-                            </text>
-                          ) : null
-                        )}
-                      </svg>
-
-                      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-zinc-100 bg-[#faf7f4]/70 px-3 py-2 text-[11px]">
-                        <span className="inline-flex items-center gap-1.5 font-bold tabular-nums text-zinc-900">
-                          <Clock3 className="size-3 text-[#87482D]" />
-                          {formatHourRange((hovered ?? peakSlot)?.hour ?? 0)}
-                        </span>
-                        <span className="text-zinc-500">
-                          Faktur{" "}
-                          <b className="tabular-nums text-zinc-800">
-                            {(hovered ?? peakSlot)?.txCount ?? 0}
-                          </b>
-                        </span>
-                        <span className="text-zinc-500">
-                          Omzet{" "}
-                          <b className="tabular-nums text-zinc-800">
-                            {formatRupiah((hovered ?? peakSlot)?.revenue ?? 0)}
-                          </b>
-                        </span>
-                        <span className="text-zinc-500">
-                          Laba{" "}
-                          <b className="tabular-nums text-emerald-600">
-                            {formatRupiah((hovered ?? peakSlot)?.profit ?? 0)}
-                          </b>
-                        </span>
-                        <span className="ml-auto text-[10px] text-zinc-400">
-                          {hovered ? "jam dipilih" : "jam tersibuk"}
-                        </span>
-                      </div>
-                    </>
-                  );
-                })()}
+            {/* Rincian jam terpilih */}
+            <div className="mt-4 rounded-xl border border-zinc-100 bg-[#faf7f4]/70 px-3 py-2.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-bold tabular-nums text-zinc-900">
+                  <Clock3 className="size-3.5 text-[#8B4A2F]" />
+                  {activePeakHour !== null
+                    ? formatHourRange(activePeakHour)
+                    : "—"}
+                </span>
+                {activeIsBusiest && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#8B4A2F]/10 px-2 py-0.5 text-[10px] font-semibold text-[#8B4A2F]">
+                    <Flame className="size-2.5" />
+                    Jam tersibuk
+                  </span>
+                )}
+                <span className="text-zinc-500">
+                  Rata-rata faktur{" "}
+                  <b className="tabular-nums text-zinc-800">
+                    {activePeakAvg
+                      ? formatAverage(activePeakAvg.invoices)
+                      : "0"}
+                  </b>
+                </span>
+                <span className="text-zinc-500">
+                  Omzet{" "}
+                  <b className="tabular-nums text-zinc-800">
+                    {formatRupiah(activePeakAvg?.revenue ?? 0)}
+                  </b>
+                </span>
+                <span className="text-zinc-500">
+                  Laba{" "}
+                  <b className="tabular-nums text-emerald-600">
+                    {formatRupiah(activePeakAvg?.profit ?? 0)}
+                  </b>
+                </span>
+                <span className="ml-auto text-[10px] text-zinc-400">
+                  rata-rata per hari buka
+                </span>
               </div>
-
-              <p className="mt-2 px-1 text-[10px] text-zinc-400">
-                Arahkan kursor ke grafik untuk melihat rincian tiap jam. Area
-                berwarna menandai jam malam (22:00 – 06:00).
-              </p>
             </div>
-          </>
+
+            <p className="mt-2 px-1 text-[10px] text-zinc-400">
+              Klik atau arahkan kursor ke batang untuk melihat rincian jam.
+              Rata-rata dihitung dari {peakOpenDays} hari buka (WIB).
+            </p>
+          </div>
         )}
       </div>
 
