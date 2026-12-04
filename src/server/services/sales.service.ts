@@ -33,6 +33,8 @@ export interface CreateSaleInput {
   discount?: SaleAdjustmentInput;
   /** Pajak tingkat faktur, dihitung dari subtotal setelah diskon. */
   tax?: SaleAdjustmentInput;
+  /** Identitas petugas yang memproses faktur untuk jejak audit stok. */
+  actorLabel?: string;
 }
 
 // ────────── Service ──────────
@@ -253,6 +255,9 @@ export async function createSale(input: CreateSaleInput) {
               qtyBase: alloc.qtyBase.neg(),
               refType: "SaleItem",
               refId: saleItem.id,
+              note: input.actorLabel
+                ? `Faktur ${invoiceNo} • Oleh: ${input.actorLabel}`
+                : `Faktur ${invoiceNo}`,
             },
           });
         }

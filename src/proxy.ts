@@ -11,10 +11,6 @@ const ADMIN_ONLY_PREFIXES = [
   "/master",
   "/settings",
   "/transactions/purchases",
-  "/stock",
-  "/returns",
-  "/transactions/stock-in",
-  "/transactions/stock-out",
 ];
 
 export async function proxy(request: NextRequest) {

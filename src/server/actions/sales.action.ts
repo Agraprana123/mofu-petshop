@@ -11,6 +11,16 @@ export interface ActionResult<T = unknown> {
   error?: string;
 }
 
+function formatActorLabel(session: { name: string; role: string }) {
+  const roleLabel =
+    session.role === "ADMIN"
+      ? "Admin"
+      : session.role === "CASHIER"
+        ? "Kasir"
+        : session.role;
+  return `${session.name} (${roleLabel})`;
+}
+
 export async function createSaleAction(input: CreateSaleInput): Promise<ActionResult> {
   const session = await getSession();
   if (!session) {
@@ -34,7 +44,10 @@ export async function createSaleAction(input: CreateSaleInput): Promise<ActionRe
   }
 
   try {
-    const sale = await createSaleService(input);
+    const sale = await createSaleService({
+      ...input,
+      actorLabel: formatActorLabel(session),
+    });
     revalidateSalePages();
     return {
       success: true,
@@ -58,63 +71,73 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
     return { error: "Sesi login berakhir. Silakan login ulang." };
   }
 
+  const actorLabel = formatActorLabel(session);
+
   try {
-    const sale = await prisma.sale.findUnique({
-      where: { id },
-      include: {
-        items: {
-          include: {
-            product: { select: { name: true } },
-            allocations: {
-              include: { batch: { select: { qtyRemaining: true } } },
-            },
-          },
-        },
-      },
-    });
-
-    if (!sale) return { error: "Faktur penjualan tidak ditemukan." };
-    if (sale.paymentStatus === "PAID") {
-      return { success: true };
-    }
-
-    // Faktur biasa (UNPAID / PARTIAL): cukup ubah status.
-    if (sale.paymentStatus !== "CANCELLED") {
-      await prisma.sale.update({
-        where: { id },
-        data: { paymentStatus: "PAID" },
-      });
-
-      revalidateSalePages();
-      return { success: true };
-    }
-
-    // Faktur yang pernah dibatalkan: potong lagi stok sesuai alokasi FIFO,
-    // pulihkan pergerakan stok penjualan, lalu hapus catatan pembatalannya.
     await prisma.$transaction(
       async (tx) => {
+        const sale = await tx.sale.findUnique({
+          where: { id },
+          include: {
+            items: {
+              include: {
+                product: { select: { name: true } },
+                allocations: {
+                  orderBy: { id: "asc" },
+                },
+              },
+            },
+          },
+        });
+
+        if (!sale) throw new Error("Faktur penjualan tidak ditemukan.");
+        if (sale.paymentStatus === "PAID") {
+          return;
+        }
+
+        // Faktur biasa (UNPAID / PARTIAL): ubah status secara atomik.
+        if (sale.paymentStatus !== "CANCELLED") {
+          await tx.sale.updateMany({
+            where: { id, paymentStatus: { notIn: ["PAID", "CANCELLED"] } },
+            data: { paymentStatus: "PAID" },
+          });
+          return;
+        }
+
+        // Klaim status secara atomik agar tidak bisa diaktifkan ganda secara paralel.
+        const claimed = await tx.sale.updateMany({
+          where: { id, paymentStatus: "CANCELLED" },
+          data: { paymentStatus: "PAID" },
+        });
+        if (claimed.count === 0) {
+          throw new Error(
+            "Status faktur berubah saat diproses. Silakan muat ulang halaman."
+          );
+        }
+
+        // Faktur yang pernah dibatalkan: potong lagi stok sesuai alokasi FIFO secara atomik.
         for (const item of sale.items) {
           for (const allocation of item.allocations) {
-            if (
-              Number(allocation.batch.qtyRemaining) <
-              Number(allocation.qtyBase)
-            ) {
+            const updated = await tx.stockBatch.updateMany({
+              where: {
+                id: allocation.batchId,
+                qtyRemaining: { gte: allocation.qtyBase },
+              },
+              data: { qtyRemaining: { decrement: allocation.qtyBase } },
+            });
+
+            if (updated.count === 0) {
+              const latestBatch = await tx.stockBatch.findUnique({
+                where: { id: allocation.batchId },
+                select: { qtyRemaining: true },
+              });
               throw new Error(
                 `Stok "${item.product.name}" tidak cukup untuk mengaktifkan kembali faktur ini. ` +
                   `Batch #${allocation.batchId} hanya tersisa ${Number(
-                    allocation.batch.qtyRemaining
+                    latestBatch?.qtyRemaining ?? 0
                   )}.`
               );
             }
-          }
-        }
-
-        for (const item of sale.items) {
-          for (const allocation of item.allocations) {
-            await tx.stockBatch.update({
-              where: { id: allocation.batchId },
-              data: { qtyRemaining: { decrement: allocation.qtyBase } },
-            });
 
             await tx.stockMovement.create({
               data: {
@@ -124,16 +147,11 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
                 qtyBase: allocation.qtyBase.mul(-1),
                 refType: "SaleItem",
                 refId: item.id,
-                note: `Pengaktifan kembali faktur ${sale.invoiceNo}`,
+                note: `Pengaktifan kembali faktur ${sale.invoiceNo} • Oleh: ${actorLabel}`,
               },
             });
           }
         }
-
-        await tx.sale.update({
-          where: { id },
-          data: { paymentStatus: "PAID" },
-        });
       },
       { timeout: 15000 }
     );
@@ -150,8 +168,9 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
 
 /**
  * Batalkan faktur penjualan:
+ * - klaim status CANCELLED secara atomik agar pembatalan paralel tidak menggandakan stok
  * - stok tiap batch dikembalikan sesuai alokasi FIFO yang tercatat
- * - pergerakan stok penjualan dihapus, lalu dicatat sebagai penyesuaian masuk
+ * - catat penyesuaian masuk lengkap dengan identitas petugas
  * - status faktur menjadi CANCELLED (riwayat tetap tersimpan)
  */
 export async function cancelSaleAction(id: number): Promise<ActionResult> {
@@ -160,10 +179,26 @@ export async function cancelSaleAction(id: number): Promise<ActionResult> {
     return { error: "Sesi login berakhir. Silakan login ulang." };
   }
 
+  const actorLabel = formatActorLabel(session);
+
   try {
     await prisma.$transaction(
       async (tx) => {
-        const sale = await tx.sale.findUnique({
+        const claimed = await tx.sale.updateMany({
+          where: { id, paymentStatus: { not: "CANCELLED" } },
+          data: { paymentStatus: "CANCELLED" },
+        });
+
+        if (claimed.count === 0) {
+          const existing = await tx.sale.findUnique({
+            where: { id },
+            select: { paymentStatus: true },
+          });
+          if (!existing) throw new Error("Faktur penjualan tidak ditemukan.");
+          throw new Error("Faktur penjualan sudah dibatalkan.");
+        }
+
+        const sale = await tx.sale.findUniqueOrThrow({
           where: { id },
           include: {
             items: {
@@ -171,11 +206,6 @@ export async function cancelSaleAction(id: number): Promise<ActionResult> {
             },
           },
         });
-
-        if (!sale) throw new Error("Faktur penjualan tidak ditemukan.");
-        if (sale.paymentStatus === "CANCELLED") {
-          throw new Error("Faktur penjualan sudah dibatalkan.");
-        }
 
         for (const item of sale.items) {
           for (const allocation of item.allocations) {
@@ -192,16 +222,11 @@ export async function cancelSaleAction(id: number): Promise<ActionResult> {
                 qtyBase: allocation.qtyBase,
                 refType: "SaleCancel",
                 refId: sale.id,
-                note: `Pembatalan faktur ${sale.invoiceNo}`,
+                note: `Pembatalan faktur ${sale.invoiceNo} • Oleh: ${actorLabel}`,
               },
             });
           }
         }
-
-        await tx.sale.update({
-          where: { id },
-          data: { paymentStatus: "CANCELLED" },
-        });
       },
       { timeout: 15000 }
     );
@@ -226,6 +251,7 @@ function revalidateSalePages() {
   revalidatePath("/reports/slow-moving");
   revalidatePath("/stock/in");
   revalidatePath("/stock/out");
+  revalidatePath("/returns");
   revalidatePath("/master/products");
   revalidatePath("/");
 }

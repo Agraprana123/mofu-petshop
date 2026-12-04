@@ -6,6 +6,9 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Package,
+  PackageMinus,
+  PackagePlus,
+  RotateCcw,
   ShoppingCart,
   TrendingUp,
   Wallet,
@@ -99,6 +102,27 @@ export function StaffDashboard({
                 <ShoppingCart className="size-4" />
                 Mulai Transaksi
               </Link>
+              <Link
+                href="/stock/in"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
+              >
+                <PackagePlus className="size-4" />
+                Stock Masuk
+              </Link>
+              <Link
+                href="/stock/out"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
+              >
+                <PackageMinus className="size-4" />
+                Stock Keluar
+              </Link>
+              <Link
+                href="/returns"
+                className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
+              >
+                <RotateCcw className="size-4" />
+                Retur Barang
+              </Link>
             </div>
           </div>
 
@@ -150,7 +174,7 @@ export function StaffDashboard({
       </section>
 
       {/* Quick actions */}
-      <section className="grid grid-cols-1 gap-3">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
             label: "Transaksi Penjualan",
@@ -158,6 +182,27 @@ export function StaffDashboard({
             href: "/transactions/sales",
             icon: ShoppingCart,
             tone: "bg-[#87482D] text-white",
+          },
+          {
+            label: "Stock Masuk",
+            description: "Catat penerimaan barang & opname",
+            href: "/stock/in",
+            icon: PackagePlus,
+            tone: "bg-emerald-50 text-emerald-700",
+          },
+          {
+            label: "Stock Keluar",
+            description: "Catat barang rusak atau hilang",
+            href: "/stock/out",
+            icon: PackageMinus,
+            tone: "bg-amber-50 text-amber-700",
+          },
+          {
+            label: "Retur Barang",
+            description: "Proses retur pelanggan & supplier",
+            href: "/returns",
+            icon: RotateCcw,
+            tone: "bg-[#87482D]/10 text-[#87482D]",
           },
         ].map((action) => {
           const Icon = action.icon;
@@ -230,47 +275,47 @@ export function StaffDashboard({
             {recentSales.map((sale) => {
               const status = getSaleStatusMeta(sale.paymentStatus);
               return (
-              <Link
-                key={sale.id}
-                href="/transactions/sales"
-                className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-zinc-50/80"
-              >
-                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#87482D]/8 text-[12px] font-bold text-[#87482D]">
-                  {(sale.customer?.name ?? "Umum")
-                    .split(" ")
-                    .slice(0, 2)
-                    .map((word) => word.charAt(0))
-                    .join("")
-                    .toUpperCase()}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-semibold text-zinc-900">
-                    {sale.customer?.name ?? "Pelanggan Umum"}
-                  </p>
-                  <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
-                    <span className="font-mono text-[10px]">
-                      {sale.invoiceNo}
-                    </span>
-                    <span className="size-0.5 rounded-full bg-zinc-300" />
-                    {new Date(sale.date).toLocaleDateString("id-ID", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-[13px] font-bold tabular-nums text-zinc-900">
-                    Rp {Number(sale.total).toLocaleString("id-ID")}
-                  </p>
-                  <span
-                    className={`mt-1 inline-flex items-center gap-1 text-[10px] font-semibold ${status.textClass}`}
-                  >
-                    <span className={`size-1.5 rounded-full ${status.dotClass}`} />
-                    {status.label}
+                <Link
+                  key={sale.id}
+                  href="/transactions/sales"
+                  className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-zinc-50/80"
+                >
+                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#87482D]/8 text-[12px] font-bold text-[#87482D]">
+                    {(sale.customer?.name ?? "Umum")
+                      .split(" ")
+                      .slice(0, 2)
+                      .map((word) => word.charAt(0))
+                      .join("")
+                      .toUpperCase()}
                   </span>
-                </div>
-              </Link>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold text-zinc-900">
+                      {sale.customer?.name ?? "Pelanggan Umum"}
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                      <span className="font-mono text-[10px]">
+                        {sale.invoiceNo}
+                      </span>
+                      <span className="size-0.5 rounded-full bg-zinc-300" />
+                      {new Date(sale.date).toLocaleDateString("id-ID", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[13px] font-bold tabular-nums text-zinc-900">
+                      Rp {Number(sale.total).toLocaleString("id-ID")}
+                    </p>
+                    <span
+                      className={`mt-1 inline-flex items-center gap-1 text-[10px] font-semibold ${status.textClass}`}
+                    >
+                      <span className={`size-1.5 rounded-full ${status.dotClass}`} />
+                      {status.label}
+                    </span>
+                  </div>
+                </Link>
               );
             })}
           </div>

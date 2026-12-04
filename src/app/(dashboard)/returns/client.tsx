@@ -8,6 +8,7 @@ import {
   AlertCircle,
   ArrowUpRight,
   ArrowDownLeft,
+  StickyNote,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,7 @@ interface ReturnMovement {
   type: "RETURN_IN" | "RETURN_OUT";
   qtyBase: string;
   refType: string | null;
+  note: string | null;
   createdAt: string;
   product: {
     id: number;
@@ -69,10 +71,12 @@ export function ReturnsClient({
   const [notes, setNotes] = useState("");
 
   const filtered = returns.filter((r) => {
+    const q = search.toLowerCase();
     const matchSearch =
-      r.product.name.toLowerCase().includes(search.toLowerCase()) ||
-      r.product.code.toLowerCase().includes(search.toLowerCase()) ||
-      (r.refType && r.refType.toLowerCase().includes(search.toLowerCase()));
+      r.product.name.toLowerCase().includes(q) ||
+      r.product.code.toLowerCase().includes(q) ||
+      (r.refType && r.refType.toLowerCase().includes(q)) ||
+      (r.note && r.note.toLowerCase().includes(q));
 
     if (!matchSearch) return false;
     if (activeTab === "ALL") return true;
@@ -180,7 +184,7 @@ export function ReturnsClient({
           <div className="relative max-w-xs w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
             <Input
-              placeholder="Cari barang atau referensi..."
+              placeholder="Cari barang, referensi, atau catatan..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 h-9 rounded-xl text-xs"
@@ -242,7 +246,17 @@ export function ReturnsClient({
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-zinc-600 text-xs">
-                        {r.refType || "-"}
+                        <div className="space-y-1">
+                          <span className="font-medium text-zinc-700">
+                            {r.refType || "-"}
+                          </span>
+                          {r.note && (
+                            <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                              <StickyNote className="size-3 shrink-0 text-zinc-400" />
+                              <span className="line-clamp-2">{r.note}</span>
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-5 py-3.5 text-right font-bold text-xs">
                         {isReturnIn ? (

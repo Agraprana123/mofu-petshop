@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default async function StockOutPage() {
   const session = await getSession();
-  if (!session || session.role !== "ADMIN") {
+  if (!session || (session.role !== "ADMIN" && session.role !== "CASHIER")) {
     redirect("/");
   }
 

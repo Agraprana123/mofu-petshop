@@ -27,10 +27,12 @@ export async function createPurchaseAction(input: CreatePurchaseInput): Promise<
   try {
     const purchase = await createPurchaseService(input);
     revalidatePath("/transactions/purchases");
+    revalidatePath("/transactions/sales");
     revalidatePath("/reports/purchases");
     revalidatePath("/reports/stock");
     revalidatePath("/reports/low-stock");
     revalidatePath("/stock/in");
+    revalidatePath("/returns");
     revalidatePath("/master/products");
     revalidatePath("/");
     return { success: true, data: { invoiceNo: purchase.invoiceNo, id: purchase.id } };

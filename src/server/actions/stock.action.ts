@@ -15,6 +15,105 @@ export interface ActionResult<T = unknown> {
   error?: string;
 }
 
+type TxClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+function canManageStock(role: string) {
+  return role === "ADMIN" || role === "CASHIER";
+}
+
+function formatAuditNote(
+  session: { name: string; role: string },
+  rawNote?: string | null
+) {
+  const roleLabel =
+    session.role === "ADMIN"
+      ? "Admin"
+      : session.role === "CASHIER"
+        ? "Kasir"
+        : session.role;
+  const actorTag = `Oleh: ${session.name} (${roleLabel})`;
+  const trimmed = rawNote?.trim();
+  return trimmed ? `${trimmed} • ${actorTag}` : actorTag;
+}
+
+async function deductStockFifo(
+  tx: TxClient,
+  params: {
+    productId: number;
+    productName: string;
+    baseUnitCode: string;
+    qtyBase: Decimal;
+    type: "ADJUSTMENT" | "RETURN_OUT";
+    refType: string;
+    note: string;
+    insufficientLabel: string;
+  }
+) {
+  const batches = await tx.stockBatch.findMany({
+    where: {
+      productId: params.productId,
+      qtyRemaining: { gt: 0 },
+    },
+    orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+  });
+
+  let remaining = params.qtyBase;
+
+  for (const batch of batches) {
+    if (remaining.lte(0)) break;
+    const take = Decimal.min(remaining, batch.qtyRemaining);
+
+    const updated = await tx.stockBatch.updateMany({
+      where: {
+        id: batch.id,
+        qtyRemaining: { gte: take },
+      },
+      data: {
+        qtyRemaining: { decrement: take },
+      },
+    });
+
+    if (updated.count === 0) {
+      throw new Error(
+        `Stok "${params.productName}" berubah saat diproses. Silakan coba lagi.`
+      );
+    }
+
+    await tx.stockMovement.create({
+      data: {
+        productId: params.productId,
+        batchId: batch.id,
+        type: params.type,
+        qtyBase: take.negated(),
+        refType: params.refType,
+        refId: batch.id,
+        note: params.note,
+      },
+    });
+
+    remaining = remaining.minus(take);
+  }
+
+  if (remaining.gt(0)) {
+    throw new Error(
+      `Stok "${params.productName}" tidak mencukupi untuk ${params.insufficientLabel}. Kurang ${remaining.toString()} ${params.baseUnitCode}.`
+    );
+  }
+}
+
+function revalidateStockPages() {
+  revalidatePath("/stock/in");
+  revalidatePath("/stock/out");
+  revalidatePath("/returns");
+  revalidatePath("/transactions/sales");
+  revalidatePath("/reports/stock");
+  revalidatePath("/reports/low-stock");
+  revalidatePath("/reports/fast-moving");
+  revalidatePath("/reports/slow-moving");
+  revalidatePath("/master/products");
+  revalidatePath("/");
+}
+
 export async function createStockAdjustmentAction(input: {
   productId: number;
   qty: number;
@@ -29,9 +128,9 @@ export async function createStockAdjustmentAction(input: {
   receivedAt?: string;
 }): Promise<ActionResult> {
   const session = await getSession();
-  if (!session || session.role !== "ADMIN") {
+  if (!session || !canManageStock(session.role)) {
     return {
-      error: "Akses ditolak: hanya Administrator yang dapat mengubah stok gudang.",
+      error: "Akses ditolak: silakan login sebagai Admin atau Kasir untuk mengubah stok.",
     };
   }
 
@@ -72,7 +171,7 @@ export async function createStockAdjustmentAction(input: {
         throw new Error("Jumlah stok harus lebih dari 0.");
       }
 
-      const note = input.notes?.trim() ? input.notes.trim() : null;
+      const note = formatAuditNote(session, input.notes);
       const rawReceivedAt = input.receivedAt
         ? new Date(input.receivedAt)
         : new Date();
@@ -100,10 +199,10 @@ export async function createStockAdjustmentAction(input: {
         const calcMargin = () =>
           cost.gt(0)
             ? sellPricePerBase
-                .minus(cost)
-                .div(cost)
-                .mul(100)
-                .toDecimalPlaces(2)
+              .minus(cost)
+              .div(cost)
+              .mul(100)
+              .toDecimalPlaces(2)
             : new Decimal(0);
 
         if (sellPricePerBase.gt(0)) {
@@ -142,55 +241,19 @@ export async function createStockAdjustmentAction(input: {
         });
       } else {
         // Stok Keluar (Penyesuaian Rusak / Hilang / Opname Negatif - FIFO)
-        const batches = await tx.stockBatch.findMany({
-          where: {
-            productId: input.productId,
-            qtyRemaining: { gt: 0 },
-          },
-          orderBy: { receivedAt: "asc" },
+        await deductStockFifo(tx, {
+          productId: input.productId,
+          productName: product.name,
+          baseUnitCode: product.baseUnit.code,
+          qtyBase,
+          type: "ADJUSTMENT",
+          refType: "ManualAdjustmentOut",
+          note,
+          insufficientLabel: "dikeluarkan",
         });
-
-        let remaining = qtyBase;
-
-        for (const batch of batches) {
-          if (remaining.lte(0)) break;
-          const take = Decimal.min(remaining, batch.qtyRemaining);
-
-          await tx.stockBatch.update({
-            where: { id: batch.id },
-            data: {
-              qtyRemaining: batch.qtyRemaining.minus(take),
-            },
-          });
-
-          await tx.stockMovement.create({
-            data: {
-              productId: input.productId,
-              batchId: batch.id,
-              type: "ADJUSTMENT",
-              qtyBase: take.negated(), // negatif
-              refType: "ManualAdjustmentOut",
-              refId: batch.id,
-              note,
-            },
-          });
-
-          remaining = remaining.minus(take);
-        }
-
-        if (remaining.gt(0)) {
-          throw new Error(
-            `Stok "${product.name}" tidak mencukupi untuk dikeluarkan. Kurang ${remaining.toString()} ${product.baseUnit.code}.`
-          );
-        }
       }
 
-      revalidatePath("/stock/in");
-      revalidatePath("/stock/out");
-      revalidatePath("/reports/stock");
-      revalidatePath("/reports/low-stock");
-      revalidatePath("/master/products");
-      revalidatePath("/");
+      revalidateStockPages();
 
       return { success: true };
     });
@@ -208,9 +271,9 @@ export async function createReturnAction(input: {
   notes: string;
 }): Promise<ActionResult> {
   const session = await getSession();
-  if (!session || session.role !== "ADMIN") {
+  if (!session || !canManageStock(session.role)) {
     return {
-      error: "Akses ditolak: hanya Administrator yang dapat memproses retur stok.",
+      error: "Akses ditolak: silakan login sebagai Admin atau Kasir untuk memproses retur.",
     };
   }
 
@@ -226,16 +289,25 @@ export async function createReturnAction(input: {
       });
 
       const qtyDecimal = new Decimal(input.qty).toDecimalPlaces(3);
+      if (qtyDecimal.lte(0)) {
+        throw new Error("Jumlah retur harus lebih dari 0.");
+      }
+
+      const note = formatAuditNote(session, input.notes);
 
       if (input.type === "RETURN_IN") {
         // Customer Return: barang kembali ke toko (menambah stok)
         // Cari batch terakhir atau buat layer batch pengembalian
         const latestBatch = await tx.stockBatch.findFirst({
           where: { productId: input.productId },
-          orderBy: { receivedAt: "desc" },
+          orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
         });
 
         const cost = latestBatch ? latestBatch.costPerBase : new Decimal(0);
+        const sellPricePerBase =
+          latestBatch?.sellPricePerBase && latestBatch.sellPricePerBase.gt(0)
+            ? latestBatch.sellPricePerBase
+            : product.sellPrice ?? new Decimal(0);
 
         const batch = await tx.stockBatch.create({
           data: {
@@ -244,7 +316,7 @@ export async function createReturnAction(input: {
             qtyRemaining: qtyDecimal,
             costPerBase: cost,
             marginPercent: latestBatch?.marginPercent ?? new Decimal(0),
-            sellPricePerBase: latestBatch?.sellPricePerBase ?? new Decimal(0),
+            sellPricePerBase,
             receivedAt: new Date(),
           },
         });
@@ -257,59 +329,24 @@ export async function createReturnAction(input: {
             qtyBase: qtyDecimal,
             refType: input.invoiceNo ? `Invoice:${input.invoiceNo}` : "CustomerReturn",
             refId: batch.id,
+            note,
           },
         });
       } else {
         // Supplier Return: barang dikembalikan ke supplier (mengurangi stok FIFO)
-        const batches = await tx.stockBatch.findMany({
-          where: {
-            productId: input.productId,
-            qtyRemaining: { gt: 0 },
-          },
-          orderBy: { receivedAt: "asc" },
+        await deductStockFifo(tx, {
+          productId: input.productId,
+          productName: product.name,
+          baseUnitCode: product.baseUnit.code,
+          qtyBase: qtyDecimal,
+          type: "RETURN_OUT",
+          refType: input.invoiceNo ? `Invoice:${input.invoiceNo}` : "SupplierReturn",
+          note,
+          insufficientLabel: "diretur ke supplier",
         });
-
-        let remaining = qtyDecimal;
-
-        for (const batch of batches) {
-          if (remaining.lte(0)) break;
-          const take = Decimal.min(remaining, batch.qtyRemaining);
-
-          await tx.stockBatch.update({
-            where: { id: batch.id },
-            data: {
-              qtyRemaining: batch.qtyRemaining.minus(take),
-            },
-          });
-
-          await tx.stockMovement.create({
-            data: {
-              productId: input.productId,
-              batchId: batch.id,
-              type: "RETURN_OUT",
-              qtyBase: take.negated(),
-              refType: input.invoiceNo ? `Invoice:${input.invoiceNo}` : "SupplierReturn",
-              refId: batch.id,
-            },
-          });
-
-          remaining = remaining.minus(take);
-        }
-
-        if (remaining.gt(0)) {
-          throw new Error(
-            `Stok "${product.name}" tidak mencukupi untuk diretur ke supplier. Kurang ${remaining.toString()} ${product.baseUnit.code}.`
-          );
-        }
       }
 
-      revalidatePath("/returns");
-      revalidatePath("/stock/in");
-      revalidatePath("/stock/out");
-      revalidatePath("/reports/stock");
-      revalidatePath("/reports/low-stock");
-      revalidatePath("/master/products");
-      revalidatePath("/");
+      revalidateStockPages();
 
       return { success: true };
     });
