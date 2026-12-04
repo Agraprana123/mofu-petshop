@@ -2,13 +2,9 @@
 
 import Link from "next/link";
 import {
-  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   Package,
-  PackageMinus,
-  PackagePlus,
-  RotateCcw,
   ShoppingCart,
   TrendingUp,
   Wallet,
@@ -102,27 +98,6 @@ export function StaffDashboard({
                 <ShoppingCart className="size-4" />
                 Mulai Transaksi
               </Link>
-              <Link
-                href="/stock/in"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/20 transition-all hover:bg-white/15 active:scale-[0.98]"
-              >
-                <PackagePlus className="size-4" />
-                Stock Masuk
-              </Link>
-              <Link
-                href="/stock/out"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/20 transition-all hover:bg-white/15 active:scale-[0.98]"
-              >
-                <PackageMinus className="size-4" />
-                Stock Keluar
-              </Link>
-              <Link
-                href="/returns"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/20 transition-all hover:bg-white/15 active:scale-[0.98]"
-              >
-                <RotateCcw className="size-4" />
-                Proses Retur
-              </Link>
             </div>
           </div>
 
@@ -169,64 +144,6 @@ export function StaffDashboard({
               </p>
               <p className="mt-2 text-[11px] text-zinc-400">{card.hint}</p>
             </div>
-          );
-        })}
-      </section>
-
-      {/* Quick actions */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          {
-            label: "Transaksi Penjualan",
-            description: "Buka kasir dan buat faktur baru",
-            href: "/transactions/sales",
-            icon: ShoppingCart,
-            tone: "bg-[#87482D] text-white",
-          },
-          {
-            label: "Stock Masuk",
-            description: "Catat penyesuaian stok masuk barang",
-            href: "/stock/in",
-            icon: PackagePlus,
-            tone: "bg-emerald-500/10 text-emerald-700",
-          },
-          {
-            label: "Stock Keluar",
-            description: "Catat penyesuaian stok keluar barang",
-            href: "/stock/out",
-            icon: PackageMinus,
-            tone: "bg-rose-500/10 text-rose-700",
-          },
-          {
-            label: "Retur Barang",
-            description: "Catat retur customer atau supplier",
-            href: "/returns",
-            icon: RotateCcw,
-            tone: "bg-[#87482D]/10 text-[#87482D]",
-          },
-        ].map((action) => {
-          const Icon = action.icon;
-          return (
-            <Link
-              key={action.href}
-              href={action.href}
-              className="group flex items-center gap-3 rounded-2xl border border-zinc-200/70 bg-white p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#87482D]/25 hover:shadow-md hover:shadow-[#87482D]/5"
-            >
-              <span
-                className={`grid size-11 shrink-0 place-items-center rounded-xl ${action.tone}`}
-              >
-                <Icon className="size-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-semibold text-zinc-900">
-                  {action.label}
-                </span>
-                <span className="block truncate text-[11px] text-zinc-400">
-                  {action.description}
-                </span>
-              </span>
-              <ArrowRight className="size-4 -translate-x-1 text-zinc-300 opacity-0 transition-all group-hover:translate-x-0 group-hover:text-[#87482D] group-hover:opacity-100" />
-            </Link>
           );
         })}
       </section>

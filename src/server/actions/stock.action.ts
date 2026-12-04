@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { Decimal } from "@prisma/client/runtime/library";
+import { getSession } from "@/lib/auth";
 import {
   calcSellPrice,
   getEffectiveMargin,
@@ -12,6 +13,17 @@ export interface ActionResult<T = unknown> {
   success?: boolean;
   data?: T;
   error?: string;
+}
+
+async function requireAdmin(featureLabel: string): Promise<string | null> {
+  const session = await getSession();
+  if (!session) {
+    return "Sesi login berakhir. Silakan login ulang.";
+  }
+  if (session.role !== "ADMIN") {
+    return `${featureLabel} hanya diizinkan untuk Administrator.`;
+  }
+  return null;
 }
 
 export async function createStockAdjustmentAction(input: {
@@ -27,6 +39,9 @@ export async function createStockAdjustmentAction(input: {
   /** Tanggal masuk (ISO string) untuk penyesuaian IN. */
   receivedAt?: string;
 }): Promise<ActionResult> {
+  const authError = await requireAdmin("Penyesuaian stok");
+  if (authError) return { error: authError };
+
   if (!input.productId || Number(input.qty) <= 0) {
     return { error: "Pilih produk dan masukkan jumlah qty > 0." };
   }
@@ -199,6 +214,9 @@ export async function createReturnAction(input: {
   invoiceNo?: string;
   notes: string;
 }): Promise<ActionResult> {
+  const authError = await requireAdmin("Fitur retur");
+  if (authError) return { error: authError };
+
   if (!input.productId || Number(input.qty) <= 0) {
     return { error: "Pilih produk dan masukkan jumlah qty > 0." };
   }

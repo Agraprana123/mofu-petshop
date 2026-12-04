@@ -1,9 +1,16 @@
+import { redirect } from "next/navigation";
+import { getSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { StockInClient } from "./client";
 
 export const dynamic = "force-dynamic";
 
 export default async function StockInPage() {
+  const session = await getSession();
+  if (!session || session.role !== "ADMIN") {
+    redirect("/");
+  }
+
   const [movements, products] = await Promise.all([
     prisma.stockMovement.findMany({
       where: {
