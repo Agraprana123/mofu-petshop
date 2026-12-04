@@ -9,6 +9,7 @@ import {
   Minus,
   RotateCcw,
   Search,
+  StickyNote,
   AlertCircle,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ interface MovementRecord {
   qtyBase: string;
   refType: string | null;
   refId: number | null;
+  note: string | null;
   createdAt: string;
   product: {
     id: number;
@@ -116,7 +118,8 @@ export function StockOutClient({
       return (
         m.product.name.toLowerCase().includes(term) ||
         m.product.code.toLowerCase().includes(term) ||
-        (m.refType && m.refType.toLowerCase().includes(term))
+        (m.refType && m.refType.toLowerCase().includes(term)) ||
+        (m.note && m.note.toLowerCase().includes(term))
       );
     });
   }, [movements, search, from, to]);
@@ -225,6 +228,22 @@ export function StockOutClient({
       className: "bg-red-50 text-red-700 border border-red-200",
     },
   };
+
+  function getOutBadge(m: MovementRecord) {
+    if (m.refType === "KoreksiBatalPraSync") {
+      return {
+        label: "Koreksi Pembatalan Pra-Sync",
+        className: "bg-amber-50 text-amber-700 border border-amber-200",
+      };
+    }
+    if (m.refType === "SyncDataTerbaru") {
+      return {
+        label: "Sinkronisasi Data Stok",
+        className: "bg-zinc-100 text-zinc-700 border border-zinc-200",
+      };
+    }
+    return typeBadge[m.type] ?? { label: m.type, className: "" };
+  }
 
   const selectedProd = products.find((p) => p.id === productId);
   const totalStock = selectedProd
@@ -419,13 +438,16 @@ export function StockOutClient({
                       <p className="text-[11px] text-zinc-400">{m.product.code}</p>
                     </td>
                     <td className="px-5 py-3.5 text-center">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          typeBadge[m.type]?.className ?? ""
-                        }`}
-                      >
-                        {typeBadge[m.type]?.label ?? m.type}
-                      </span>
+                      {(() => {
+                        const badge = getOutBadge(m);
+                        return (
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-5 py-3.5 text-center">
                       {m.batch ? (
@@ -437,7 +459,14 @@ export function StockOutClient({
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-zinc-600 text-xs">
-                      {m.refType || "-"}
+                      {m.note ? (
+                        <span className="flex items-center gap-1.5">
+                          <StickyNote className="size-3 shrink-0 text-zinc-400" />
+                          <span className="line-clamp-2">{m.note}</span>
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">{m.refType || "-"}</span>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 text-right font-bold text-red-600">
                       {Number(m.qtyBase)} {m.product.baseUnit.code}
