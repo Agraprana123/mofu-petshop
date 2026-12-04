@@ -179,6 +179,8 @@ export async function createStockAdjustmentAction(input: {
 
       revalidatePath("/stock/in");
       revalidatePath("/stock/out");
+      revalidatePath("/reports/stock");
+      revalidatePath("/reports/low-stock");
       revalidatePath("/master/products");
       revalidatePath("/");
 
@@ -289,6 +291,8 @@ export async function createReturnAction(input: {
       revalidatePath("/returns");
       revalidatePath("/stock/in");
       revalidatePath("/stock/out");
+      revalidatePath("/reports/stock");
+      revalidatePath("/reports/low-stock");
       revalidatePath("/master/products");
       revalidatePath("/");
 

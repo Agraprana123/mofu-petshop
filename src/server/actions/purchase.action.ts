@@ -27,6 +27,9 @@ export async function createPurchaseAction(input: CreatePurchaseInput): Promise<
   try {
     const purchase = await createPurchaseService(input);
     revalidatePath("/transactions/purchases");
+    revalidatePath("/reports/purchases");
+    revalidatePath("/reports/stock");
+    revalidatePath("/reports/low-stock");
     revalidatePath("/stock/in");
     revalidatePath("/master/products");
     revalidatePath("/");

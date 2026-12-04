@@ -69,6 +69,10 @@ export async function createSale(input: CreateSaleInput) {
         }[];
       }[] = [];
 
+      // Catat sisa virtual tiap batch selama perencanaan agar 1 faktur yang memuat
+      // produk sama di beberapa baris tetap mengalokasikan FIFO dengan akurat.
+      const virtualRemaining = new Map<number, Decimal>();
+
       for (const item of input.items) {
         if (item.qty <= 0) throw new Error("Qty harus lebih dari 0");
 
@@ -100,7 +104,11 @@ export async function createSale(input: CreateSaleInput) {
         for (const batch of batches) {
           if (remaining.lte(0)) break;
 
-          const take = Decimal.min(remaining, batch.qtyRemaining);
+          const available = virtualRemaining.get(batch.id) ?? batch.qtyRemaining;
+          if (available.lte(0)) continue;
+
+          const take = Decimal.min(remaining, available);
+          virtualRemaining.set(batch.id, available.minus(take));
 
           // Harga jual per base
           let pricePerBase: Decimal;

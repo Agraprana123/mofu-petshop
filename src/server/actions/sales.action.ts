@@ -29,10 +29,7 @@ export async function createSaleAction(input: CreateSaleInput): Promise<ActionRe
 
   try {
     const sale = await createSaleService(input);
-    revalidatePath("/transactions/sales");
-    revalidatePath("/stock/out");
-    revalidatePath("/master/products");
-    revalidatePath("/");
+    revalidateSalePages();
     return {
       success: true,
       data: {
@@ -122,14 +119,6 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
           }
         }
 
-        await tx.stockMovement.deleteMany({
-          where: {
-            type: "ADJUSTMENT",
-            refType: "SaleCancel",
-            refId: sale.id,
-          },
-        });
-
         await tx.sale.update({
           where: { id },
           data: { paymentStatus: "PAID" },
@@ -172,8 +161,6 @@ export async function cancelSaleAction(id: number): Promise<ActionResult> {
           throw new Error("Faktur penjualan sudah dibatalkan.");
         }
 
-        const itemIds = sale.items.map((item) => item.id);
-
         for (const item of sale.items) {
           for (const allocation of item.allocations) {
             await tx.stockBatch.update({
@@ -193,18 +180,6 @@ export async function cancelSaleAction(id: number): Promise<ActionResult> {
               },
             });
           }
-        }
-
-        // Hapus pergerakan stok keluar milik faktur ini agar riwayat stok
-        // tidak menampilkan penjualan yang sudah dibatalkan.
-        if (itemIds.length > 0) {
-          await tx.stockMovement.deleteMany({
-            where: {
-              type: "SALE",
-              refType: "SaleItem",
-              refId: { in: itemIds },
-            },
-          });
         }
 
         await tx.sale.update({
@@ -230,6 +205,9 @@ function revalidateSalePages() {
   revalidatePath("/reports/sales");
   revalidatePath("/reports/profit");
   revalidatePath("/reports/stock");
+  revalidatePath("/reports/low-stock");
+  revalidatePath("/reports/fast-moving");
+  revalidatePath("/reports/slow-moving");
   revalidatePath("/stock/in");
   revalidatePath("/stock/out");
   revalidatePath("/master/products");
