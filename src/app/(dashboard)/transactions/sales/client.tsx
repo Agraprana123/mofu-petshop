@@ -282,14 +282,18 @@ export function SalesClient({
   customers,
   salesmen,
   products,
+  userRole = "CASHIER",
 }: {
   sales: SaleRecord[];
   customers: CustomerOption[];
   salesmen: SalesmanOption[];
   products: ProductOption[];
+  userRole?: string;
 }) {
+  const isAdmin = userRole === "ADMIN";
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const submittingSaleRef = useRef(false);
   const [search, setSearch] = useState("");
   const [range, setRange] = useState<RangeFilter>("ALL");
   const [dateFrom, setDateFrom] = useState("");
@@ -448,6 +452,7 @@ export function SalesClient({
 
     setCart([]);
     setCreateModalOpen(true);
+    router.refresh();
   }
 
   function handleAddProductFromSearch(newProductId: number) {
@@ -553,6 +558,7 @@ export function SalesClient({
   );
 
   function handleSubmitSale() {
+    if (submittingSaleRef.current) return;
     setError("");
     if (cart.length === 0) {
       setError("Keranjang belanja kosong.");
@@ -569,30 +575,35 @@ export function SalesClient({
       return;
     }
 
+    submittingSaleRef.current = true;
     startTransition(async () => {
-      const parsedSaleDate =
-        saleDateTouched && saleDate ? new Date(saleDate) : new Date();
-      const res = await createSaleAction({
-        customerId: customerId ? Number(customerId) : undefined,
-        salesmanId: salesmanId ? Number(salesmanId) : undefined,
-        date: Number.isNaN(parsedSaleDate.getTime())
-          ? new Date()
-          : parsedSaleDate,
-        items: cart.map((item) => ({
-          productId: Number(item.productId),
-          unitId: Number(item.unitId),
-          qty: Number(item.qty),
-          unitPrice: Number(item.unitPrice),
-        })),
-        discount: { type: discountType, value: discountValue },
-        tax: { type: taxType, value: taxValue },
-      });
+      try {
+        const parsedSaleDate =
+          saleDateTouched && saleDate ? new Date(saleDate) : new Date();
+        const res = await createSaleAction({
+          customerId: customerId ? Number(customerId) : undefined,
+          salesmanId: salesmanId ? Number(salesmanId) : undefined,
+          date: Number.isNaN(parsedSaleDate.getTime())
+            ? new Date()
+            : parsedSaleDate,
+          items: cart.map((item) => ({
+            productId: Number(item.productId),
+            unitId: Number(item.unitId),
+            qty: Number(item.qty),
+            unitPrice: Number(item.unitPrice),
+          })),
+          discount: { type: discountType, value: discountValue },
+          tax: { type: taxType, value: taxValue },
+        });
 
-      if (res.error) {
-        setError(res.error);
-      } else {
-        setCreateModalOpen(false);
-        router.refresh();
+        if (res.error) {
+          setError(res.error);
+        } else {
+          setCreateModalOpen(false);
+          router.refresh();
+        }
+      } finally {
+        submittingSaleRef.current = false;
       }
     });
   }
@@ -1936,46 +1947,52 @@ export function SalesClient({
               <Button variant="ghost" onClick={closeDetail}>
                 Tutup
               </Button>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setDetailError("");
-                    setConfirmComplete(false);
-                    setConfirmCancel(true);
-                  }}
-                  disabled={detailIsCancelled || detailAction !== null}
-                  title={
-                    detailIsCancelled ? "Faktur sudah dibatalkan" : undefined
-                  }
-                  className="border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50"
-                >
-                  <Ban className="size-4" />
-                  Batalkan
-                </Button>
-                <Button
-                  onClick={requestCompleteSale}
-                  disabled={detailIsPaid || detailAction !== null}
-                  title={
-                    detailIsPaid
-                      ? "Faktur sudah selesai"
-                      : detailIsCancelled
-                        ? "Aktifkan kembali faktur dan potong stok sesuai batch FIFO"
-                        : undefined
-                  }
-                >
-                  {detailAction === "COMPLETE" ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="size-4" />
-                  )}
-                  {detailIsPaid
-                    ? "Sudah Selesai"
-                    : detailAction === "COMPLETE"
-                      ? "Menyelesaikan..."
-                      : "Selesaikan"}
-                </Button>
-              </div>
+              {isAdmin ? (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setDetailError("");
+                      setConfirmComplete(false);
+                      setConfirmCancel(true);
+                    }}
+                    disabled={detailIsCancelled || detailAction !== null}
+                    title={
+                      detailIsCancelled ? "Faktur sudah dibatalkan" : undefined
+                    }
+                    className="border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50"
+                  >
+                    <Ban className="size-4" />
+                    Batalkan
+                  </Button>
+                  <Button
+                    onClick={requestCompleteSale}
+                    disabled={detailIsPaid || detailAction !== null}
+                    title={
+                      detailIsPaid
+                        ? "Faktur sudah selesai"
+                        : detailIsCancelled
+                          ? "Aktifkan kembali faktur dan potong stok sesuai batch FIFO"
+                          : undefined
+                    }
+                  >
+                    {detailAction === "COMPLETE" ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="size-4" />
+                    )}
+                    {detailIsPaid
+                      ? "Sudah Selesai"
+                      : detailAction === "COMPLETE"
+                        ? "Menyelesaikan..."
+                        : "Selesaikan"}
+                  </Button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-zinc-400">
+                  Pembatalan / ubah status faktur khusus Administrator
+                </span>
+              )}
             </div>
           </div>
         </Dialog>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Bell,
@@ -40,7 +40,9 @@ export function DashboardShell({
   lowStockCount = 0,
   initialCollapsed = false,
 }: DashboardShellProps) {
+  const router = useRouter();
   const pathname = usePathname();
+  const lastRefreshRef = useRef(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -92,6 +94,26 @@ export function DashboardShell({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // Sinkronkan data terbaru dari server saat pengguna berpindah tab/jendela
+  // (misal kasir input transaksi di tab/perangkat lain) agar stok tidak terlihat basi.
+  useEffect(() => {
+    lastRefreshRef.current = Date.now();
+    const syncOnFocus = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastRefreshRef.current < 4000) return;
+      lastRefreshRef.current = now;
+      router.refresh();
+    };
+
+    window.addEventListener("focus", syncOnFocus);
+    document.addEventListener("visibilitychange", syncOnFocus);
+    return () => {
+      window.removeEventListener("focus", syncOnFocus);
+      document.removeEventListener("visibilitychange", syncOnFocus);
+    };
+  }, [router]);
 
   const toggleCollapsed = () => {
     setCollapsed((value) => {

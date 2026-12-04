@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { getSession } from "@/lib/auth";
 import { createSale as createSaleService, type CreateSaleInput } from "@/server/services/sales.service";
 
 export interface ActionResult<T = unknown> {
@@ -11,6 +12,11 @@ export interface ActionResult<T = unknown> {
 }
 
 export async function createSaleAction(input: CreateSaleInput): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) {
+    return { error: "Sesi login berakhir. Silakan login ulang." };
+  }
+
   if (!input.items || input.items.length === 0) {
     return { error: "Keranjang belanja kosong. Masukkan minimal 1 barang." };
   }
@@ -47,6 +53,11 @@ export async function createSaleAction(input: CreateSaleInput): Promise<ActionRe
 /** Tandai faktur penjualan sebagai selesai / lunas. */
 /** Tandai faktur lunas. Faktur yang pernah dibatalkan akan diaktifkan kembali. */
 export async function completeSaleAction(id: number): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) {
+    return { error: "Sesi login berakhir. Silakan login ulang." };
+  }
+
   try {
     const sale = await prisma.sale.findUnique({
       where: { id },
@@ -76,6 +87,12 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
 
       revalidateSalePages();
       return { success: true };
+    }
+
+    if (session.role !== "ADMIN") {
+      return {
+        error: "Hanya Administrator yang dapat mengaktifkan kembali faktur yang dibatalkan.",
+      };
     }
 
     // Faktur yang pernah dibatalkan: potong lagi stok sesuai alokasi FIFO,
@@ -144,6 +161,16 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
  * - status faktur menjadi CANCELLED (riwayat tetap tersimpan)
  */
 export async function cancelSaleAction(id: number): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) {
+    return { error: "Sesi login berakhir. Silakan login ulang." };
+  }
+  if (session.role !== "ADMIN") {
+    return {
+      error: "Pembatalan faktur hanya diizinkan untuk Administrator.",
+    };
+  }
+
   try {
     await prisma.$transaction(
       async (tx) => {

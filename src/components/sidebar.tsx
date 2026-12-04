@@ -254,6 +254,7 @@ function NavLink({
   return (
     <Link
       href={href}
+      prefetch={false}
       onClick={onNavigate}
       title={collapsed ? label : undefined}
       aria-current={active ? "page" : undefined}
