@@ -89,12 +89,6 @@ export async function completeSaleAction(id: number): Promise<ActionResult> {
       return { success: true };
     }
 
-    if (session.role !== "ADMIN") {
-      return {
-        error: "Hanya Administrator yang dapat mengaktifkan kembali faktur yang dibatalkan.",
-      };
-    }
-
     // Faktur yang pernah dibatalkan: potong lagi stok sesuai alokasi FIFO,
     // pulihkan pergerakan stok penjualan, lalu hapus catatan pembatalannya.
     await prisma.$transaction(
@@ -164,11 +158,6 @@ export async function cancelSaleAction(id: number): Promise<ActionResult> {
   const session = await getSession();
   if (!session) {
     return { error: "Sesi login berakhir. Silakan login ulang." };
-  }
-  if (session.role !== "ADMIN") {
-    return {
-      error: "Pembatalan faktur hanya diizinkan untuk Administrator.",
-    };
   }
 
   try {

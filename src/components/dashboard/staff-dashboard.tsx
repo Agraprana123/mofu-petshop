@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   Package,
@@ -144,6 +145,43 @@ export function StaffDashboard({
               </p>
               <p className="mt-2 text-[11px] text-zinc-400">{card.hint}</p>
             </div>
+          );
+        })}
+      </section>
+
+      {/* Quick actions */}
+      <section className="grid grid-cols-1 gap-3">
+        {[
+          {
+            label: "Transaksi Penjualan",
+            description: "Buka kasir dan buat faktur baru",
+            href: "/transactions/sales",
+            icon: ShoppingCart,
+            tone: "bg-[#87482D] text-white",
+          },
+        ].map((action) => {
+          const Icon = action.icon;
+          return (
+            <Link
+              key={action.href}
+              href={action.href}
+              className="group flex items-center gap-3 rounded-2xl border border-zinc-200/70 bg-white p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#87482D]/25 hover:shadow-md hover:shadow-[#87482D]/5"
+            >
+              <span
+                className={`grid size-11 shrink-0 place-items-center rounded-xl ${action.tone}`}
+              >
+                <Icon className="size-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-semibold text-zinc-900">
+                  {action.label}
+                </span>
+                <span className="block truncate text-[11px] text-zinc-400">
+                  {action.description}
+                </span>
+              </span>
+              <ArrowRight className="size-4 -translate-x-1 text-zinc-300 opacity-0 transition-all group-hover:translate-x-0 group-hover:text-[#87482D] group-hover:opacity-100" />
+            </Link>
           );
         })}
       </section>

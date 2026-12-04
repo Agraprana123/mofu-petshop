@@ -1,12 +1,10 @@
 import { prisma } from "@/lib/db";
-import { getSession } from "@/lib/auth";
 import { SalesClient } from "./client";
 
 export const dynamic = "force-dynamic";
 
 export default async function SalesPage() {
-  const [session, sales, customers, salesmen, products] = await Promise.all([
-    getSession(),
+  const [sales, customers, salesmen, products] = await Promise.all([
     prisma.sale.findMany({
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       include: {
@@ -75,7 +73,6 @@ export default async function SalesPage() {
       customers={JSON.parse(JSON.stringify(customers))}
       salesmen={JSON.parse(JSON.stringify(salesmen))}
       products={JSON.parse(JSON.stringify(productsWithPrices))}
-      userRole={session?.role ?? "CASHIER"}
     />
   );
 }

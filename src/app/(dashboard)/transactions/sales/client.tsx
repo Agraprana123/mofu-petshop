@@ -282,15 +282,12 @@ export function SalesClient({
   customers,
   salesmen,
   products,
-  userRole = "CASHIER",
 }: {
   sales: SaleRecord[];
   customers: CustomerOption[];
   salesmen: SalesmanOption[];
   products: ProductOption[];
-  userRole?: string;
 }) {
-  const isAdmin = userRole === "ADMIN";
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const submittingSaleRef = useRef(false);
@@ -1947,52 +1944,46 @@ export function SalesClient({
               <Button variant="ghost" onClick={closeDetail}>
                 Tutup
               </Button>
-              {isAdmin ? (
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setDetailError("");
-                      setConfirmComplete(false);
-                      setConfirmCancel(true);
-                    }}
-                    disabled={detailIsCancelled || detailAction !== null}
-                    title={
-                      detailIsCancelled ? "Faktur sudah dibatalkan" : undefined
-                    }
-                    className="border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50"
-                  >
-                    <Ban className="size-4" />
-                    Batalkan
-                  </Button>
-                  <Button
-                    onClick={requestCompleteSale}
-                    disabled={detailIsPaid || detailAction !== null}
-                    title={
-                      detailIsPaid
-                        ? "Faktur sudah selesai"
-                        : detailIsCancelled
-                          ? "Aktifkan kembali faktur dan potong stok sesuai batch FIFO"
-                          : undefined
-                    }
-                  >
-                    {detailAction === "COMPLETE" ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="size-4" />
-                    )}
-                    {detailIsPaid
-                      ? "Sudah Selesai"
-                      : detailAction === "COMPLETE"
-                        ? "Menyelesaikan..."
-                        : "Selesaikan"}
-                  </Button>
-                </div>
-              ) : (
-                <span className="text-[11px] text-zinc-400">
-                  Pembatalan / ubah status faktur khusus Administrator
-                </span>
-              )}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setDetailError("");
+                    setConfirmComplete(false);
+                    setConfirmCancel(true);
+                  }}
+                  disabled={detailIsCancelled || detailAction !== null}
+                  title={
+                    detailIsCancelled ? "Faktur sudah dibatalkan" : undefined
+                  }
+                  className="border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50"
+                >
+                  <Ban className="size-4" />
+                  Batalkan
+                </Button>
+                <Button
+                  onClick={requestCompleteSale}
+                  disabled={detailIsPaid || detailAction !== null}
+                  title={
+                    detailIsPaid
+                      ? "Faktur sudah selesai"
+                      : detailIsCancelled
+                        ? "Aktifkan kembali faktur dan potong stok sesuai batch FIFO"
+                        : undefined
+                  }
+                >
+                  {detailAction === "COMPLETE" ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="size-4" />
+                  )}
+                  {detailIsPaid
+                    ? "Sudah Selesai"
+                    : detailAction === "COMPLETE"
+                      ? "Menyelesaikan..."
+                      : "Selesaikan"}
+                </Button>
+              </div>
             </div>
           </div>
         </Dialog>
